@@ -15,12 +15,39 @@ export async function buildCUR(id) {
   const pwk = (lg.settings && lg.settings.playoff_week_start) || 15;
   const all = await Promise.all(Array.from({ length: pwk - 1 }, (_, i) => j(`${API}/league/${id}/matchups/${i + 1}`).catch(() => null)));
   const { weeks, sched, upcoming, upWeek } = Core.splitWeeks(lg, state, all);
-  const CUR = { lg, rName, rosters, weeks, sched, upcoming, upWeek, pwk, id };
+  // the brackets and the playoff weeks, for the playoff recaps
+  const [wb, lb, po] = await Promise.all([
+    j(`${API}/league/${id}/winners_bracket`).catch(() => null), j(`${API}/league/${id}/losers_bracket`).catch(() => null),
+    Promise.all(Core.playoffWeekList(lg).map(w => j(`${API}/league/${id}/matchups/${w}`).catch(() => null)))]);
+  const poWeeks = {};
+  Core.playoffWeekList(lg).forEach((w, i) => { if (po[i] && po[i].length) poWeeks[w] = po[i]; });
+  const CUR = { lg, rName, rosters, weeks, sched, upcoming, upWeek, pwk, id, state, wb, lb, poWeeks };
   const { T, games, completed } = Core.compute(CUR);
   CUR._T = T; CUR._games = games; CUR._completed = completed;
   CUR._power = [...T].sort(Core.byPower);
   CUR._move = Core.powerMoves(CUR, CUR._power, completed);
+  CUR.toilet = await toiletBowl(lg, lb, poWeeks);
   return CUR;
+}
+
+// Does the losers bracket send its losers on (a toilet bowl)? This season's results tell; before any are in,
+// last season's do; with neither, assume it does. The same rule index.html uses.
+export async function toiletBowl(lg, lb, poWeeks) {
+  const pwk = lg.settings.playoff_week_start || 15;
+  const now = Core.advancesLoser(lb, poWeeks, lg, pwk); if (now !== null) return now;
+  const prev = lg.previous_league_id; if (!prev || prev === "0") return true;
+  try {
+    const [plg, plb] = await Promise.all([j(`${API}/league/${prev}`), j(`${API}/league/${prev}/losers_bracket`)]);
+    const ws = Core.playoffWeekList(plg), wk = {};
+    (await Promise.all(ws.map(w => j(`${API}/league/${prev}/matchups/${w}`).catch(() => null)))).forEach((m, i) => { if (m) wk[ws[i]] = m; });
+    const v = Core.advancesLoser(plb, wk, plg, plg.settings.playoff_week_start || 15); return v === null ? true : v;
+  } catch (e) { return true; }
+}
+
+// The playoffs as they stand, with a league's house format (dispatch.config.json "playoffs.placeholder") applied.
+export function playoffsNow(CUR, L) {
+  const swap = Core.playoffSwap(CUR, CUR.wb, L && L.playoffs && L.playoffs.placeholder);
+  return Core.playoffPicture(CUR, { final: (w) => Core.isFinal(CUR.lg, CUR.state, w), toilet: CUR.toilet, swap });
 }
 
 // Everything Core.seasonWrapped reads besides CUR: the player file, transactions, the draft and last season.
