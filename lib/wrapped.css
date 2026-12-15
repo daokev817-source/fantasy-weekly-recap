@@ -7,11 +7,10 @@ dialog#wrapped::backdrop{background:#07080b}
   background:linear-gradient(160deg,var(--a,#7b2ff7),var(--b,#f107a3));transition:background .5s;
   font-family:var(--body);-webkit-user-select:none;user-select:none;touch-action:pan-y}
 @media (min-width:700px){.wr-stage{height:min(100dvh - 32px,900px);margin-top:16px;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.6)}}
-/* drifting blobs behind every slide */
-.wr-stage::before,.wr-stage::after{content:"";position:absolute;border-radius:50%;filter:blur(2px);opacity:.35;pointer-events:none}
-.wr-stage::before{width:120%;aspect-ratio:1;left:-60%;top:-35%;background:radial-gradient(circle,var(--c,rgba(255,255,255,.55)),transparent 62%);animation:wr-drift 14s ease-in-out infinite alternate}
-.wr-stage::after{width:90%;aspect-ratio:1;right:-45%;bottom:-25%;background:radial-gradient(circle,rgba(0,0,0,.45),transparent 65%);animation:wr-drift 11s ease-in-out infinite alternate-reverse}
-@keyframes wr-drift{to{transform:translate(18%,12%) rotate(25deg) scale(1.15)}}
+/* each slide's moving background is drawn on this canvas by lib/wrapped.js */
+.wr-bg{position:absolute;inset:0;width:100%;height:100%;z-index:0;display:block;pointer-events:none}
+/* words stay readable over busy backgrounds */
+.wr-k,.wr-h,.wr-big,.wr-p,.wr-emoji{text-shadow:0 2px 18px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}
 
 .wr-bars{position:absolute;z-index:3;left:12px;right:12px;top:12px;display:flex;gap:4px}
 .wr-bars i{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden}
@@ -38,9 +37,9 @@ dialog#wrapped::backdrop{background:#07080b}
 .wr-p{font-size:16px;line-height:1.4;margin:0;text-wrap:pretty}
 .wr-p b{font-weight:800}
 .wr-p.dim{opacity:.85;font-size:14px}
-.wr-quip{font:italic 600 15px/1.35 var(--body);margin-top:6px;padding:10px 12px;background:rgba(0,0,0,.22);border-radius:10px;text-wrap:pretty}
+.wr-quip{font:italic 600 15px/1.35 var(--body);margin-top:6px;padding:10px 12px;background:rgba(0,0,0,.3);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:10px;text-wrap:pretty}
 .wr-row{display:flex;gap:10px}.wr-row>*{flex:1}
-.wr-tile{background:rgba(0,0,0,.24);border-radius:12px;padding:12px 12px 11px}
+.wr-tile{background:rgba(0,0,0,.3);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:12px;padding:12px 12px 11px}
 .wr-tile .k{font:700 10px/1.1 var(--head);letter-spacing:.16em;text-transform:uppercase;opacity:.8}
 .wr-tile .v{font:800 clamp(19px,5.8vw,26px)/1.05 var(--head);margin-top:6px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .wr-tile .v.w{white-space:normal;font-size:clamp(17px,5vw,21px);line-height:1.1}
@@ -54,7 +53,7 @@ dialog#wrapped::backdrop{background:#07080b}
 
 /* top-five list */
 .wr-list{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
-.wr-list li{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:10px;background:rgba(0,0,0,.22);border-radius:12px;padding:10px 12px}
+.wr-list li{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:10px;background:rgba(0,0,0,.3);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:12px;padding:10px 12px}
 .wr-list .n{font:800 26px/1 var(--head);opacity:.9}
 .wr-list .nm{font:800 17px/1.1 var(--head);text-transform:uppercase;letter-spacing:.02em}
 .wr-list .sb{font-size:12px;opacity:.85;margin-top:3px}
@@ -101,7 +100,7 @@ dialog#wrapped::backdrop{background:#07080b}
 .wr-traits span{font:700 12px/1 var(--head);letter-spacing:.06em;text-transform:uppercase;padding:7px 10px;border-radius:999px;background:rgba(0,0,0,.25)}
 
 /* movie poster */
-.wr-poster{border:3px solid #fff;border-radius:6px;padding:20px 16px;text-align:center;background:rgba(0,0,0,.35)}
+.wr-poster{border:3px solid #fff;border-radius:6px;padding:20px 16px;text-align:center;background:rgba(0,0,0,.45);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .wr-poster .pre{font:700 11px/1.2 var(--head);letter-spacing:.3em;text-transform:uppercase;opacity:.85}
 .wr-poster .ttl{font:800 clamp(34px,11vw,54px)/.92 var(--head);text-transform:uppercase;margin:14px 0 10px;text-wrap:balance}
 .wr-poster .tag{font:italic 15px/1.35 var(--body);opacity:.95}
@@ -120,7 +119,7 @@ dialog#wrapped::backdrop{background:#07080b}
 .wr-receipt .bc{height:34px;margin:12px auto 0;width:80%;background:repeating-linear-gradient(90deg,#1b1b1b 0 2px,transparent 2px 4px,#1b1b1b 4px 7px,transparent 7px 8px,#1b1b1b 8px 9px,transparent 9px 12px)}
 
 /* summary card and actions */
-.wr-sum{background:rgba(0,0,0,.3);border-radius:16px;padding:16px}
+.wr-sum{background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-radius:16px;padding:16px}
 .wr-sum .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 .wr-sum .nm{font:800 28px/1 var(--head);text-transform:uppercase}
 .wr-sum .g{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;margin-top:14px}
@@ -143,6 +142,6 @@ dialog#wrapped::backdrop{background:#07080b}
 .wr-play{margin-left:6px;font-size:12px;line-height:1;padding:3px 6px;border-radius:5px;border:0;cursor:pointer;color:#fff;background:linear-gradient(120deg,#7b2ff7,#f107a3);vertical-align:1px}
 
 @media (prefers-reduced-motion:reduce){
-  .wr-stage::before,.wr-stage::after,.wr-card::after,.wr-hint{animation:none}
+  .wr-card::after,.wr-hint{animation:none}
   .wr-slide .a,.wr-bar .t i,.wr-spark i,.wr-race path,.wr-bars i.now{animation-duration:1ms!important;animation-delay:0s!important}
 }
