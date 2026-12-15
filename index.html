@@ -747,7 +747,7 @@ function renderShotgun(){
   if(!log.length){sec.innerHTML="<h2>🥤 Shotgun counter</h2><p class='sub'>No completed weeks yet.</p>";return;}
   const board=Object.entries(count).sort((a,b)=>b[1]-a[1]);
   const leader=board[0];
-  let h=`<h2>🥤 Shotgun counter</h2><p class="sub">Lowest score each week downs a shotgun. Running tally, live from the box scores.</p>`;
+  let h=`<h2>🥤 Shotgun counter</h2><p class="sub">Lowest score each regular-season week downs a shotgun. No shotguns in the playoffs. Tally live from the box scores.</p>`;
   if(leader&&leader[1]>0) h+=`<p style="font-size:17px">🏆 <b>Current cellar champ:</b> ${leader[0]} with <b>${leader[1]}</b> shotgun${leader[1]>1?"s":""}.</p>`;
   h+=`<table><thead><tr><th>Manager</th><th class="n">Shotguns</th></tr></thead><tbody>`;
   board.forEach(([n,c])=>h+=`<tr${me(n)}><td>${n}</td><td class="n">${c>0?"🥤".repeat(Math.min(c,10)):"—"} ${c||""}</td></tr>`);
