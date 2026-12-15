@@ -702,3 +702,27 @@ describe("season wrapped roasts", async () => {
     expect(() => parseRoasts("no idea", ["A"])).toThrow();
   });
 });
+
+describe("bracket odds", () => {
+  // Four teams: 1 v 4 and 2 v 3 in week 1, then a final and a 3rd-place game. Team 1 has scored by far the most.
+  const users = [1, 2, 3, 4].map(i => ({ user_id: `u${i}`, display_name: "T" + i }));
+  const rosters = [1, 2, 3, 4].map(r => ({ roster_id: r, owner_id: `u${r}`, settings: {} }));
+  const wk = (a, b, c, d) => [{ roster_id: 1, matchup_id: 1, points: a }, { roster_id: 4, matchup_id: 1, points: d }, { roster_id: 2, matchup_id: 2, points: b }, { roster_id: 3, matchup_id: 2, points: c }];
+  const lg = { league_id: "7", season: "2026", settings: { playoff_week_start: 4 } };
+  const CUR = { lg, rName: Core.teamNames(users, rosters), rosters, ...Core.splitWeeks(lg, null, [wk(160, 110, 105, 80), wk(150, 115, 100, 85), wk(155, 108, 112, 90)]), pwk: 4, id: "7" };
+  Object.assign(CUR, (({ T, games, completed }) => ({ _T: T, _games: games, _completed: completed }))(Core.compute(CUR)));
+  const B = [{ r: 1, m: 1, t1: 1, t2: 4 }, { r: 1, m: 2, t1: 2, t2: 3 },
+    { r: 2, m: 3, t1_from: { w: 1 }, t2_from: { w: 2 }, p: 1 }, { r: 2, m: 4, t1_from: { l: 1 }, t2_from: { l: 2 }, p: 3 }];
+  it("gives every team a title chance that adds up to one, favoring the strongest", () => {
+    const o = Core.bracketOdds(CUR, B, { n: 4000 });
+    const sum = Object.values(o).reduce((a, x) => a + x.title, 0);
+    expect(sum).toBeCloseTo(1, 5);
+    expect(o[1].title).toBeGreaterThan(o[2].title);
+    expect(o[1].final).toBeGreaterThan(.9);
+  });
+  it("sends a walkover's opponent straight through", () => {
+    const o = Core.bracketOdds(CUR, B, { n: 2000, walkover: [1] });
+    expect(o[4].final).toBe(1);
+    expect(o[1]).toBeUndefined();
+  });
+});
