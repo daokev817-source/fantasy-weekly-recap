@@ -215,14 +215,20 @@ async function writeDispatch(dataBrief, finale) {
   const system = finale ? SYSTEM_FINALE : SYSTEM;
   const messages = [{ role: "user", content: (finale ? "Write the season finale edition from this data:\n\n" : "Write this week's dispatch story column from this data:\n\n") + dataBrief }];
   let full = "";
-  for (let i = 0; i < 3; i++) {  // auto-continue if the model ever hits the token ceiling
+  const stops = [];
+  // keep going until the column ends on a finished paragraph: a reply can stop short for reasons other than length
+  for (let i = 0; i < 4; i++) {
     const { text, stop } = await callModel(messages, system);
-    full += text;
-    if (stop !== "max_tokens") break;
+    full += text; stops.push(stop);
+    const finished = /<\/(p|h3)>\s*$/.test(full.replace(/```\s*$/, "").trim());
+    if (finished && stop !== "max_tokens") break;
     messages.push({ role: "assistant", content: text });
     messages.push({ role: "user", content: `Continue from exactly where you stopped. Do not repeat any text. Finish the piece cleanly with ${finale ? "your title pick and a bold prediction" : "a forward look at next week"}.` });
   }
-  return full.replace(/^```html\s*/i, "").replace(/```$/, "").trim();
+  console.log(`  model stop reasons: ${stops.join(", ")}`);
+  const html = full.replace(/^```html\s*/i, "").replace(/```\s*$/, "").trim();
+  if (!/<\/(p|h3)>$/.test(html)) throw new Error(`column still unfinished after ${stops.length} tries (${stops.join(", ")}); not saving it`);
+  return html;
 }
 
 let wrote = 0, PLAYERS = null;
