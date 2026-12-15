@@ -622,6 +622,15 @@ describe("season wrapped", () => {
     expect(d.steal).toMatchObject({ p: "ba", costRank: 7, ptsRank: 3 });
     expect(d.bust).toMatchObject({ p: "ra", costRank: 3, ptsRank: 7 });
   });
+  it("finds the opposing starter who did the most damage, and whether he cost the game", () => {
+    const a = A();
+    expect(a.torched).toMatchObject({ wk: 2, p: "qc", pts: 20, oppRid: "3", res: "L", cost: true });
+    expect(a.weekly.map(g => [g.wk, g.res, g.rank])).toEqual([[1, "W", 2], [2, "L", 3], [3, "W", 1]]);
+  });
+  it("only calls a draft regret for the same position, 30+ points better, within six picks", () => {
+    expect(A().draft.regret).toBeNull(); // rb (+8) and rc (+26) went right after ra, but not by 30
+    expect(A().quit).toBeNull();         // nobody started four times in three weeks
+  });
   it("counts all-play wins against each manager for the punching bag and kryptonite", () => {
     const a = A();
     expect(a.punchingBag).toEqual({ rid: "2", w: 3, l: 0 });
@@ -676,5 +685,16 @@ describe("season wrapped: FAAB bonfire", () => {
     const t = base(); t[0] = [claim(1, "zq", 12)];
     WK.forEach(wk => { const a = wk.find(x => x.roster_id === 1); a.players = ["zq"]; a.starters = ["zq"]; a.starters_points = [35]; a.players_points = { zq: 35 }; });
     expect(bonfire(t)).toBeNull();
+  });
+});
+
+describe("season wrapped roasts", async () => {
+  const { parseRoasts } = await import("../scripts/generate-roasts.mjs");
+  it("reads the model's JSON even inside a code fence, and keeps only this league's managers", () => {
+    const reply = 'Sure!\n```json\n{"A": "  You  benched a 30-point game. ", "Z": "not in the league", "B": 7}\n```';
+    expect(parseRoasts(reply, ["A", "B", "C"])).toEqual({ A: "You benched a 30-point game." });
+  });
+  it("refuses a reply with no JSON", () => {
+    expect(() => parseRoasts("no idea", ["A"])).toThrow();
   });
 });

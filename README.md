@@ -17,6 +17,15 @@ everything is plain HTML reading public APIs and the saved data in `data/`.
 
 Links into a specific league: `index.html?lg=<Sleeper league id>#<tab>`, `history.html?league=<id>#2019`.
 
+### Season Wrapped
+
+Click any team name on the Standings tab (or 🎁 on a team card) for that manager's season as a Spotify Wrapped-style
+story: autoplaying slides (hold to pause), each with its own animated background. `#wrapped=<name>` at the end of a
+league link opens someone's straight away. The numbers come from `AlmanacCore.seasonWrapped` in
+`lib/almanac-core.js`; `lib/wrapped.js` and `lib/wrapped.css` draw the story. The second-to-last card, "The Almanac's
+verdict", is a short roast per manager that the weekly workflow writes with Claude (`scripts/generate-roasts.mjs`,
+saved to `dispatches/<league id>/roasts.json`); until the first one is written, that card is skipped.
+
 ### Leagues
 
 | League | Sleeper id | History |

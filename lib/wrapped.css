@@ -12,21 +12,26 @@ dialog#wrapped::backdrop{background:#07080b}
 /* words stay readable over busy backgrounds */
 .wr-k,.wr-h,.wr-big,.wr-p,.wr-emoji{text-shadow:0 2px 18px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}
 
-.wr-bars{position:absolute;z-index:3;left:12px;right:12px;top:12px;display:flex;gap:4px}
+.wr-bars{position:absolute;z-index:4;left:12px;right:12px;top:12px;display:flex;gap:4px}
 .wr-bars i{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden}
 .wr-bars i.done{background:#fff}
-.wr-bars i.now{background:linear-gradient(90deg,#fff 50%,rgba(255,255,255,.3) 50%);background-size:200% 100%;animation:wr-bar .6s ease-out forwards}
-@keyframes wr-bar{from{background-position:100% 0}to{background-position:0 0}}
+/* the current bar fills over the slide's autoplay time and freezes while you hold */
+.wr-bars i{position:relative}
+.wr-bars i.now b{position:absolute;inset:0;background:#fff;border-radius:2px;transform-origin:left;transform:scaleX(0);animation:wr-fill var(--dur) linear forwards}
+.wr-bars i.now.static b{animation:none;transform:scaleX(1)}
+.wr-stage.paused .wr-bars i.now b{animation-play-state:paused}
+@keyframes wr-fill{to{transform:scaleX(1)}}
+.wr-btns{display:flex;gap:6px}
 .wr-top{position:absolute;z-index:4;left:16px;right:10px;top:24px;display:flex;align-items:center;justify-content:space-between;gap:10px;
   font:700 11px/1 var(--head);letter-spacing:.18em;text-transform:uppercase;opacity:.85}
-.wr-top button{background:rgba(0,0,0,.25);color:#fff;border:0;border-radius:50%;width:34px;height:34px;font-size:16px;line-height:1;cursor:pointer;padding:0}
+.wr-top button{background:rgba(0,0,0,.25);color:#fff;border:0;border-radius:50%;width:34px;height:34px;font-size:16px;line-height:1;cursor:pointer;padding:0;display:grid;place-items:center}
 .wr-top button:hover{background:rgba(0,0,0,.45)}
 /* tap zones: the left third goes back, the rest goes forward */
 .wr-tap{position:absolute;z-index:2;top:60px;bottom:0;background:none;border:0;padding:0;cursor:pointer}
 .wr-tap.prev{left:0;width:33%}.wr-tap.next{right:0;width:67%}
 .wr-tap:focus{outline:none}
 
-.wr-slide{position:absolute;inset:0;z-index:1;color:#fff;padding:78px 26px 34px;display:flex;flex-direction:column;justify-content:center;gap:10px;pointer-events:none}
+.wr-slide{position:absolute;inset:0;z-index:3;color:#fff;padding:78px 26px 34px;display:flex;flex-direction:column;justify-content:center;gap:10px;pointer-events:none}
 .wr-slide .act,.wr-slide a,.wr-slide button{pointer-events:auto}
 .wr-slide.top{justify-content:flex-start}
 .wr-k{font:700 12px/1.2 var(--head);letter-spacing:.2em;text-transform:uppercase;opacity:.85}
@@ -133,6 +138,32 @@ dialog#wrapped::backdrop{background:#07080b}
 @keyframes wr-nudge{50%{transform:translateX(4px)}}
 .wr-load{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;height:100%;font:700 13px/1 var(--head);letter-spacing:.16em;text-transform:uppercase}
 
+/* week-by-week heatmap */
+.wr-heat{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:2px 0 4px}
+.wr-hc{aspect-ratio:1;border-radius:10px;background:var(--hc);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.16),0 4px 10px rgba(0,0,0,.18)}
+.wr-hc .w{font:700 8.5px/1 var(--head);letter-spacing:.08em;text-transform:uppercase;opacity:.85}
+.wr-hc b{font:800 clamp(16px,5vw,22px)/1 var(--head)}
+.wr-hc .r{font:800 9px/1 var(--head);opacity:.6}.wr-hc .r.win{opacity:1}
+/* shotgun cans: fill up, get shotgunned, repeat */
+.wr-cans{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0}
+.wr-can{width:40px;height:70px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.3))}
+.wr-can .lq{transform-box:fill-box;transform-origin:50% 100%;animation:wr-chug 2.6s ease-in-out infinite;animation-delay:calc(var(--i)*.3s)}
+.wr-can.closed .lq{animation:none}
+@keyframes wr-chug{0%{transform:scaleY(.02)}35%{transform:scaleY(1)}62%{transform:scaleY(1)}78%{transform:scaleY(.02)}100%{transform:scaleY(.02)}}
+/* the Almanac's verdict */
+.wr-roast{margin:6px 0 0;font:800 clamp(21px,6.4vw,29px)/1.22 var(--head);text-wrap:pretty;text-shadow:0 2px 18px rgba(0,0,0,.35)}
+.wr-roast::before{content:"\201C";display:block;font-size:2.4em;line-height:.6;opacity:.7}
+/* compare with a friend */
+.wr-cmp{width:100%;border-collapse:collapse;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:12px;overflow:hidden;margin:0}
+.wr-cmp th,.wr-cmp td{padding:7px 10px;border:0;border-top:1px solid rgba(255,255,255,.08);color:#fff;background:none}
+.wr-cmp tr:first-child th,.wr-cmp tr:first-child td{border-top:0}
+.wr-cmp th{text-align:left;font:700 10px/1.1 var(--head);letter-spacing:.14em;text-transform:uppercase;opacity:.8;width:28%}
+.wr-cmp td{font:700 14px/1.2 var(--head);text-transform:uppercase;width:36%}
+.wr-cmp td small{font-size:11px;opacity:.75}
+.wr-cmp td.win{background:rgba(255,255,255,.14)}.wr-cmp td.win::after{content:" \2713";color:#7cffb2}
+.wr-sel{flex:1 1 100%;font:700 14px var(--head);padding:12px 14px;border-radius:999px;border:0;background:#fff;color:#16131c;text-transform:uppercase;letter-spacing:.04em}
+
 /* the entry points on the Standings tab and the team card */
 .wr-cta{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:12px 14px;border-radius:var(--r);color:#fff;cursor:pointer;border:0;width:100%;text-align:left;
   background:linear-gradient(120deg,#7b2ff7,#f107a3 60%,#ff8a00);font:inherit}
@@ -143,5 +174,6 @@ dialog#wrapped::backdrop{background:#07080b}
 
 @media (prefers-reduced-motion:reduce){
   .wr-card::after,.wr-hint{animation:none}
-  .wr-slide .a,.wr-bar .t i,.wr-spark i,.wr-race path,.wr-bars i.now{animation-duration:1ms!important;animation-delay:0s!important}
+  .wr-slide .a,.wr-bar .t i,.wr-spark i,.wr-race path{animation-duration:1ms!important;animation-delay:0s!important}
+  .wr-can .lq{animation:none}
 }

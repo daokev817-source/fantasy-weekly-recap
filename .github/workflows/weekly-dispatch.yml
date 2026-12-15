@@ -41,12 +41,24 @@ jobs:
           FORCE: ${{ github.event.inputs.force == 'true' && '1' || '' }}
         run: node generate-dispatch.mjs
 
+      # One short roast per manager for the last card of Season Wrapped. A failure here never blocks the dispatch.
+      - name: Write the Season Wrapped roasts
+        id: roast
+        continue-on-error: true
+        working-directory: scripts
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ONLY_LEAGUE: ${{ github.event.inputs.only_league }}
+          FORCE: ${{ github.event.inputs.force == 'true' && '1' || '' }}
+        run: node generate-roasts.mjs
+
+      # Publishes to the branch the run started from: main on the schedule, or a branch picked in "Run workflow".
       - name: Publish dispatches straight to the site
-        if: steps.gen.outputs.wrote != '0' && steps.gen.outputs.wrote != ''
         run: |
           set -e
+          if [ -z "$(git status --porcelain dispatches)" ]; then echo "Nothing new to publish."; exit 0; fi
           git config user.name "dispatch-bot"
           git config user.email "actions@github.com"
           git add dispatches
           git commit -m "Weekly dispatch — auto-published $(date -u +%Y-%m-%d)"
-          git push origin HEAD:main
+          git push origin "HEAD:${{ github.ref_name }}"
