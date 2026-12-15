@@ -2,6 +2,8 @@
   "model": "claude-sonnet-5-5",
   "leagues": [
     { "id": "1389331035040260096", "name": "Aggtown Fantasy League" },
-    { "id": "1377490959020855296", "name": "Sea Squad" }
+    { "id": "1377490959020855296", "name": "Sea Squad" },
+    { "id": "1389735540009500672", "name": "Sober Gang", "dispatch": false },
+    { "id": "1382479927399419904", "name": "12 Guys 1 Cup", "dispatch": false }
   ]
 }
