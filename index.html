@@ -428,6 +428,7 @@
     .canary-bar{margin-top:8px;padding:7px 10px;font-size:12px}
   }
 </style>
+<link rel="stylesheet" href="lib/wrapped.css">
 </head>
 <body>
 <div class="wrap">
@@ -475,6 +476,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="lib/almanac-core.js"></script>
+<script src="lib/wrapped.js"></script>
 <script>
 //============ CONFIG ============
 const PRESETS=[
@@ -617,6 +619,12 @@ function fillLeagueSelect(){
 
 //============ FETCH ============
 async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(u.split("/v1")[1]+" → "+r.status);return r.json();}
+// The big player file, each league's transactions and its draft, fetched once and shared by Draft & Moves and Season Wrapped.
+let PLAYERS_P=null;
+const playersP=()=>PLAYERS?Promise.resolve(PLAYERS):(PLAYERS_P=PLAYERS_P||j(`${API}/players/nfl`).then(p=>(PLAYERS=p)).catch(e=>{PLAYERS_P=null;throw e;}));
+const txsP=cur=>cur._txsP=cur._txsP||Promise.all(Array.from({length:18},(_,i)=>j(`${API}/league/${cur.id}/transactions/${i+1}`).catch(()=>[])));
+const draftP=cur=>cur._draftP=cur._draftP||j(`${API}/league/${cur.id}/drafts`).then(async d=>{const dk=d&&d[0];
+  return {type:dk?dk.type:null,picks:dk?await j(`${API}/draft/${dk.draft_id}/picks`):[]};});
 const pname=p=>Core.nameOf(PLAYERS,p);
 const ppos=p=>Core.positionOf(PLAYERS,p);
 const pinj=p=>Core.injuryOf(PLAYERS,p);
@@ -717,6 +725,7 @@ function renderCore(){
   if(SHOTGUN_LEAGUES.includes(CUR.id)) renderShotgun();
   if(PARLAY_LEAGUES.includes(CUR.id)){ watchParlayPaid(CUR.id); renderParlay(); }
   if(historyFor(CUR.id)) renderHistory();
+  Wrapped.fromHash();
 }
 
 function shotgunData(){
@@ -1155,9 +1164,13 @@ function renderStandings(){
   let sortBy="rank",dir=1; // dir 1 = best first
   const draw=()=>{
     const T=[...CUR._T].sort((a,b)=>{const x=key[sortBy](a),y=key[sortBy](b);const c=sortBy==="name"?x.localeCompare(y):y-x;return c*dir;});
-    $("#sec-standings").innerHTML=`<h2>Standings</h2><p class="sub">Click a header to sort, again to flip it. "All-play" is your record against the whole league each week. Click a team for its card.</p>
+    const lead=CUR.mine||[...CUR._T].sort(Core.byRec)[0].name;
+    $("#sec-standings").innerHTML=`<h2>Standings</h2>
+    <button type="button" class="wr-cta" data-wrapped="${esc(lead)}"><span class="g" aria-hidden="true">🎁</span><span><b>${CUR.lg.season} Season Wrapped</b>
+      <span>${CUR.mine?`Play yours, or tap`:`Tap`} any team name below for that manager's season story.</span></span></button>
+    <p class="sub">Click a header to sort, again to flip it. "All-play" is your record against the whole league each week. Click a team for its Season Wrapped.</p>
     <table id="stbl"><thead><tr>${cols.map(([k,l,c])=>`<th class="${c}" data-k="${k}" aria-sort="${k===sortBy?(dir===1?"descending":"ascending"):"none"}">${l}${k===sortBy?`<span class="ar">${dir===1?"▼":"▲"}</span>`:""}</th>`).join("")}</tr></thead><tbody>${
-      T.map(t=>`<tr${me(t.name)}><td>${place[t.name]}</td><td>${tl(t.name)}</td><td class="n">${recstr(t)}</td>
+      T.map(t=>`<tr${me(t.name)}><td>${place[t.name]}</td><td><button type="button" class="tl" data-wrapped="${esc(t.name)}" title="Play ${esc(t.name)}'s Season Wrapped">${t.name}</button></td><td class="n">${recstr(t)}</td>
       <td class="n">${n1(t.pf)}</td><td class="n m-hide">${n1(t.pa)}</td><td class="n">${t.aw}-${t.al}</td><td class="n">${luckTag(t)}</td></tr>`).join("")}</tbody></table>`;
     document.querySelectorAll("#stbl th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;dir=k===sortBy?-dir:1;sortBy=k;draw();});
     $("#sec-standings").insertAdjacentHTML("beforeend",bumpChart());
@@ -1565,7 +1578,7 @@ function openCard(name){
       <line x1="${x0-3}" x2="${x0+w+3}" y1="${y(med[g.wk])}" y2="${y(med[g.wk])}" stroke="var(--ink)" stroke-width="2"/>
       <text class="tick" x="${x0+w/2}" y="${H-6}" text-anchor="middle">${g.wk}</text></g>`;}).join("");
   const left=remainingSchedule(t.rid).map(o=>`W${o.wk} ${tl(o.name)}`);
-  dlg.innerHTML=`<div class="card-head"><div><div class="kicker">${power?`#${power} in power`:""}${name===CUR.mine?" · you":""}</div><h3>${name}</h3></div>
+  dlg.innerHTML=`<div class="card-head"><div><div class="kicker">${power?`#${power} in power`:""}${name===CUR.mine?" · you":""}</div><h3>${name}<button type="button" class="wr-play" data-wrapped="${esc(name)}">🎁 Season Wrapped</button></h3></div>
       <button class="ghost" id="card-x" aria-label="Close">✕</button></div>
     <div class="stats">${stat("Record",recstr(t))}${stat("All-play",`${t.aw}-${t.al}`)}${stat("Luck",`${signed(lk)} W`)}${stat("Pts / game",n1(t.pfg))}
       ${stat("PF / PA",`${Math.round(t.pf)} / ${Math.round(t.pa)}`)}${odds?stat("Playoffs",pct(odds.playoff)+"%"):""}${odds?stat("Title",pct(odds.title)+"%"):""}</div>
@@ -1754,7 +1767,7 @@ function openProfile(lab){
 
 //============ ENRICH (players, draft, transactions) ============
 async function enrich(token){
-  try{ if(!PLAYERS){PLAYERS=await j(`${API}/players/nfl`);} }catch(e){ return; }
+  try{ await playersP(); }catch(e){ return; }
   if(token!==LOADING)return;
   renderTopPerformers(); renderMVPsInjuries(); renderDraftMoves(); renderCoach();
 }
@@ -1779,12 +1792,11 @@ function renderMVPsInjuries(){
   CUR._mvpHTML=h;
 }
 async function renderDraftMoves(){
-  const id=CUR.id;const {rName}=CUR;
+  const cur=CUR,id=cur.id;const {rName}=cur;
   let steals="",trades="",faab="";
-  const sp=Core.playerPoints(CUR.weeks);
-  try{const drafts=await j(`${API}/league/${id}/drafts`);const drk=drafts[0];
-    const picks=await j(`${API}/draft/${drk.draft_id}/picks`);
-    const isAuc=drk.type==="auction"||(picks[0]&&picks[0].metadata&&picks[0].metadata.amount);
+  const sp=Core.playerPoints(cur.weeks);
+  try{const {type,picks}=await draftP(cur);
+    const isAuc=type==="auction"||(picks[0]&&picks[0].metadata&&picks[0].metadata.amount);
     const rows=picks.map(pk=>({name:pname(pk.player_id),pos:ppos(pk.player_id),rd:pk.round,no:pk.pick_no,
       amt:pk.metadata&&pk.metadata.amount?+pk.metadata.amount:null,
       team:rName[pk.roster_id]||"?",pts:sp[pk.player_id]||0}));
@@ -1792,7 +1804,7 @@ async function renderDraftMoves(){
     steals=`<h2 style="margin-top:14px">Draft — top scorers ${isAuc?"(with $ cost)":"(with pick)"}</h2><table><tbody>`+
       byVal.slice(0,12).map(r=>`<tr><td>${r.name} <span style="color:var(--muted)">${r.pos}</span></td><td class="n">${n1(r.pts)} pts</td><td class="n" style="color:var(--muted)">${isAuc?("$"+r.amt):("pk "+r.no)}</td></tr>`).join("")+"</tbody></table>";
   }catch(e){steals="<p class='sub'>Draft data unavailable.</p>";}
-  try{const txs=await Promise.all(Array.from({length:18},(_,i)=>j(`${API}/league/${id}/transactions/${i+1}`).catch(()=>[])));
+  try{const txs=await txsP(cur);
     const M=Core.rosterMoves(txs,CUR.rosters);
     const tr=M.trades.map(t=>`W${t.w}: ${t.rosters.map(r=>rName[r]).join(" ↔ ")} — ${Object.keys(t.adds).map(p=>pname(p)+"→"+rName[t.adds[p]]).join(", ")}`);
     const ad=M.adds.map(a=>({w:a.w,who:rName[a.rid],p:pname(a.p),bid:a.bid}));
@@ -1834,6 +1846,8 @@ document.addEventListener("click",e=>{
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){dlg.close();return;}}
   const pf=e.target.closest("[data-profile]");
   if(pf){hideTip();openProfile(pf.dataset.profile);return;}
+  const wr=e.target.closest("[data-wrapped]");
+  if(wr){hideTip();Wrapped.open(wr.dataset.wrapped);return;}
   const el=e.target.closest("[data-team]");
   if(el&&el!==dlg&&!e.target.closest("#card .card-head")){hideTip();openCard(el.dataset.team);return;}});
 document.addEventListener("keydown",e=>{if(e.key!=="Enter"&&e.key!==" ")return;

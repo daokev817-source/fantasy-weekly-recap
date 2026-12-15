@@ -547,3 +547,96 @@ describe("PDF issues", () => {
     expect(Core.latestIssue({}, "aggtown", "2026")).toBeNull();
   });
 });
+
+describe("season wrapped", () => {
+  // Four teams, three weeks, lineup QB/RB/WR/FLEX. Every expected number is worked out by hand:
+  //   wk1  A 50 - B 40    C 70 - D 35     A benches ba (25) for ra (10) and fa (5)
+  //   wk2  A 45 - C 60    D 50 - B 40     A benches ba (30) for ra (5): lost by 15, the benching cost 25
+  //   wk3  A 69 - D 39    B 65 - C 40     A picked up wx (week 2, $7) and dropped dz, who scores 30 for B;
+  //                                       A traded ra to D for rd in week 3 (rd 12 for A, ra 9 for D)
+  const POS = { qa: "QB", ra: "RB", wa: "WR", fa: "WR", ba: "RB", dz: "WR", wx: "WR", rd: "RB",
+    qb: "QB", rb: "RB", wb: "WR", xb: "WR", qc: "QB", rc: "RB", wc: "WR", xc: "WR", qd: "QB", wd: "WR", xd: "WR" };
+  const team = (roster_id, matchup_id, st, bn = []) => {
+    const players_points = Object.fromEntries([...st, ...bn]);
+    return { roster_id, matchup_id, points: st.reduce((a, [, p]) => a + p, 0), starters: st.map(([p]) => p),
+      starters_points: st.map(([, p]) => p), players: Object.keys(players_points), players_points };
+  };
+  const WK = [
+    [team(1, 1, [["qa", 20], ["ra", 10], ["wa", 15], ["fa", 5]], [["ba", 25], ["dz", 3]]), team(2, 1, [["qb", 18], ["rb", 12], ["wb", 6], ["xb", 4]]),
+     team(3, 2, [["qc", 30], ["rc", 20], ["wc", 10], ["xc", 10]]), team(4, 2, [["qd", 10], ["rd", 10], ["wd", 10], ["xd", 5]])],
+    [team(1, 1, [["qa", 15], ["ra", 5], ["wa", 15], ["fa", 10]], [["ba", 30], ["dz", 2]]), team(3, 1, [["qc", 20], ["rc", 20], ["wc", 10], ["xc", 10]]),
+     team(4, 2, [["qd", 20], ["rd", 10], ["wd", 10], ["xd", 10]]), team(2, 2, [["qb", 10], ["rb", 10], ["wb", 10], ["xb", 10]])],
+    [team(1, 1, [["qa", 25], ["rd", 12], ["wa", 10], ["wx", 22]], [["ba", 0], ["fa", 8]]), team(4, 1, [["qd", 10], ["ra", 9], ["wd", 10], ["xd", 10]]),
+     team(2, 2, [["qb", 20], ["rb", 10], ["wb", 5], ["dz", 30]]), team(3, 2, [["qc", 10], ["rc", 10], ["wc", 10], ["xc", 10]])],
+  ];
+  const txs = [[],
+    [{ status: "complete", type: "waiver", created: 1, settings: { waiver_bid: 7 }, roster_ids: [1], adds: { wx: 1 }, drops: { dz: 1 } }],
+    [{ status: "complete", type: "waiver", created: 2, settings: { waiver_bid: 0 }, roster_ids: [2], adds: { dz: 2 }, drops: { xb: 2 } },
+     { status: "complete", type: "trade", created: 3, roster_ids: [1, 4], adds: { ra: 4, rd: 1 }, drops: { ra: 1, rd: 4 } }]];
+  const pk = (pick_no, round, roster_id, player_id) => ({ pick_no, round, roster_id, player_id, metadata: {} });
+  const picks = [pk(1, 1, 1, "qa"), pk(2, 1, 2, "qb"), pk(3, 1, 1, "ra"), pk(4, 1, 2, "rb"), pk(5, 2, 1, "fa"), pk(6, 2, 3, "qc"), pk(7, 2, 1, "ba"), pk(8, 2, 3, "rc")];
+  function wrapped(extra = {}) {
+    const users = ["A", "B", "C", "D"].map((n, i) => ({ user_id: `u${i + 1}`, display_name: n }));
+    const rosters = [1, 2, 3, 4].map(r => ({ roster_id: r, owner_id: `u${r}`, settings: {}, players: r === 1 ? ["qa", "rd", "wa", "wx", "ba", "fa"] : [] }));
+    const lg = { league_id: "9", season: "2026", settings: { playoff_week_start: 4 }, roster_positions: ["QB", "RB", "WR", "FLEX", "BN", "BN"] };
+    const CUR = { lg, rName: Core.teamNames(users, rosters), rosters, ...Core.splitWeeks(lg, null, WK), pwk: 4, id: "9" };
+    const { T, games, completed } = Core.compute(CUR);
+    Object.assign(CUR, { _T: T, _games: games, _completed: completed });
+    return Core.seasonWrapped(CUR, { txs, picks, draftType: "snake", ppos: p => POS[p] || null, ...extra });
+  }
+  const A = () => wrapped().byRid["1"];
+
+  it("sums the season and finds the best, worst and closest weeks", () => {
+    const a = A();
+    expect([a.rec, a.pf, a.pa, a.place]).toEqual(["2-1", 164, 139, 2]); // C is 2-1 too, with more points
+    expect([a.best.wk, a.worst.wk, a.heartbreak.margin, a.blowout.margin]).toEqual([3, 2, -15, 30]);
+    expect(a.intro).toMatchObject({ wk: 1, res: "W", star: { p: "qa", pts: 20 } });
+    expect([a.highs, a.lows]).toEqual([[3], []]);
+  });
+  it("ranks starters by points while starting, by position and by how they arrived", () => {
+    const a = A();
+    expect(a.top.slice(0, 3).map(x => [x.p, x.pts])).toEqual([["qa", 60], ["wa", 40], ["wx", 22]]);
+    expect(a.top.slice(3).map(x => [x.p, x.pts]).sort()).toEqual([["fa", 15], ["ra", 15]]); // tied
+    expect(a.top[2].how).toMatchObject({ how: "waiver", w: 2, bid: 7 });
+    expect(a.posShare.map(x => [x.pos, x.pts])).toEqual([["WR", 77], ["QB", 60], ["RB", 27]]);
+    expect(Object.fromEntries(a.sources.map(x => [x.k, x.pts]))).toEqual({ draft: 130, waiver: 22, trade: 12 });
+  });
+  it("finds bench points, the coaching gap and the benching that cost a game", () => {
+    const a = A();
+    expect(a.bench).toBe(68);
+    expect(a.left).toBe(45);
+    expect(a.eff).toBeCloseTo(164 / 209);
+    expect(a.blunder).toMatchObject({ wk: 2, benched: "ba", started: "ra", diff: 25, cost: true });
+    expect(a.worstLeft).toMatchObject({ wk: 2, left: 25, cost: true });
+  });
+  it("credits pickups, the one that got away and trades from the week they happened", () => {
+    const a = A();
+    expect([a.adds, a.drops, a.trades, a.faab]).toEqual([1, 1, 1, 7]);
+    expect(a.gem).toMatchObject({ p: "wx", pts: 22, bid: 7 });
+    expect(a.gotAway).toMatchObject({ p: "dz", w: 2, pts: 30, to: "2", toPts: 30 });
+    expect(a.tradeList).toEqual([{ w: 3, with: ["4"], got: [{ p: "rd", pts: 12 }], sent: [{ p: "ra", to: "4", pts: 9 }], net: 3 }]);
+  });
+  it("grades the draft against where each pick finished in points", () => {
+    const d = A().draft;
+    expect([d.count, d.kept]).toEqual([4, 3]);
+    expect(d.steal).toMatchObject({ p: "ba", costRank: 7, ptsRank: 3 });
+    expect(d.bust).toMatchObject({ p: "ra", costRank: 3, ptsRank: 7 });
+  });
+  it("counts all-play wins against each manager for the punching bag and kryptonite", () => {
+    const a = A();
+    expect(a.punchingBag).toEqual({ rid: "2", w: 3, l: 0 });
+    expect(a.kryptonite).toEqual({ rid: "3", w: 1, l: 2 });
+  });
+  it("gives four managers four different personas, and each a twin", () => {
+    const W = wrapped();
+    const list = Object.values(W.byRid);
+    expect(new Set(list.map(o => o.persona)).size).toBe(4);
+    list.forEach(o => { expect(o.twin.rid).not.toBe(o.rid); expect(Core.PERSONAS.some(P => P.k === o.persona)).toBe(true); });
+  });
+  it("matches last season by owner and marks the champion", () => {
+    const prev = { rosters: [{ roster_id: 7, owner_id: "u1", settings: { wins: 9, losses: 5, fpts: 1500, fpts_decimal: 50 } },
+      { roster_id: 8, owner_id: "u2", settings: { wins: 10, losses: 4, fpts: 1400 } }], champ: 7 };
+    expect(wrapped({ prev }).byRid["1"].prev).toMatchObject({ w: 9, l: 5, pf: 1500.5, place: 2, n: 2, champ: true });
+    expect(wrapped().byRid["1"].prev).toBeUndefined();
+  });
+});
