@@ -24,7 +24,8 @@ story: autoplaying slides (hold to pause), each with its own animated background
 league link opens someone's straight away. The numbers come from `AlmanacCore.seasonWrapped` in
 `lib/almanac-core.js`; `lib/wrapped.js` and `lib/wrapped.css` draw the story. The second-to-last card, "The Almanac's
 verdict", is a short roast per manager that the weekly workflow writes with Claude (`scripts/generate-roasts.mjs`,
-saved to `dispatches/<league id>/roasts.json`); until the first one is written, that card is skipped.
+saved to `dispatches/<league id>/roasts.json`); until the first one is written, that card is skipped. Every league in `dispatch.config.json` gets
+roasts; the ones marked `"dispatch": false` (Sober Gang, 12 Guys 1 Cup) get roasts only, no weekly column.
 
 ### Leagues
 

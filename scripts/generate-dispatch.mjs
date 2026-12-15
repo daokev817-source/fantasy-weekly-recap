@@ -7,7 +7,8 @@
    - Writes dispatches/<leagueId>/wk<week>.html  (index.html swaps it into the
      Dispatch tab's story column; the headline, tiles and sidebar stay live)
    Requires env:  ANTHROPIC_API_KEY
-   Config:        dispatch.config.json  { "model": "...", "leagues": [{id,name}] }
+   Config:        dispatch.config.json  { "model": "...", "leagues": [{id,name}] }; "dispatch": false on a
+                  league skips its column (it still gets Season Wrapped roasts)
    Optional env:  ONLY_LEAGUE=<id>   FORCE=1 (overwrite an existing week)
    ============================================================ */
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -235,6 +236,7 @@ let wrote = 0, PLAYERS = null;
 try { PLAYERS = await j(`${API}/players/nfl`); } catch (e) { /* flavor only: names fall back to ids */ }
 for (const L of LEAGUES) {
   if (ONLY && L.id !== ONLY) continue;
+  if (L.dispatch === false) continue; // a roast-only league: Season Wrapped roasts, no weekly column
   try {
     const CUR = await buildCUR(L.id);
     if (!CUR._completed.length) { console.log(`${L.name}: no completed weeks yet, skipping.`); continue; }
