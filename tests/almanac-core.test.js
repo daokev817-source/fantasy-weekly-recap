@@ -694,7 +694,11 @@ describe("season wrapped roasts", async () => {
     const reply = 'Sure!\n```json\n{"A": "  You  benched a 30-point game. ", "Z": "not in the league", "B": 7}\n```';
     expect(parseRoasts(reply, ["A", "B", "C"])).toEqual({ A: "You benched a 30-point game." });
   });
-  it("refuses a reply with no JSON", () => {
+  it("keeps the complete roasts from a reply that was cut off", () => {
+    const cut = '{"A": "You drafted a kicker in round 4.", "B": "Your \\"strategy\\" was vibes.", "C": "You also';
+    expect(parseRoasts(cut, ["A", "B", "C"])).toEqual({ A: "You drafted a kicker in round 4.", B: 'Your "strategy" was vibes.' });
+  });
+  it("refuses a reply with no roasts", () => {
     expect(() => parseRoasts("no idea", ["A"])).toThrow();
   });
 });

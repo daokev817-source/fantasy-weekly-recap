@@ -67,17 +67,21 @@ async function callModel(content) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODEL, max_tokens: 4096, system: SYSTEM, messages: [{ role: "user", content }] })
+    body: JSON.stringify({ model: MODEL, max_tokens: 6000, system: SYSTEM, messages: [{ role: "user", content }] })
   });
   if (!res.ok) throw new Error("Anthropic API " + res.status + ": " + (await res.text()).slice(0, 300));
   const d = await res.json();
-  return (d.content || []).map(c => c.text || "").join("");
+  return { text: (d.content || []).map(c => c.text || "").join(""), stop: d.stop_reason };
 }
-// The model's JSON, kept only for managers in the league and only as plain text.
+// The model's JSON, kept only for managers in the league and only as plain text. A reply that isn't clean JSON
+// (cut off, or with stray text) still gives up every complete "name": "roast" pair in it.
 export function parseRoasts(text, names) {
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
-  if (a < 0 || b < a) throw new Error("no JSON object in the reply");
-  const raw = JSON.parse(text.slice(a, b + 1)), out = {};
+  let raw = null;
+  if (a >= 0 && b > a) try { raw = JSON.parse(text.slice(a, b + 1)); } catch (e) { /* fall back to pairs */ }
+  if (!raw) { raw = {}; for (const m of text.matchAll(/"((?:[^"\\]|\\.)+)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) { try { raw[JSON.parse(`"${m[1]}"`)] = JSON.parse(`"${m[2]}"`); } catch (e) { /* skip */ } } }
+  if (!Object.keys(raw).length) throw new Error("no roasts in the reply");
+  const out = {};
   names.forEach(nm => { const v = raw[nm]; if (typeof v === "string" && v.trim()) out[nm] = v.trim().replace(/\s+/g, " ").slice(0, 400); });
   return out;
 }
@@ -103,7 +107,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const names = Object.values(W.byRid).map(o => Core.unesc(o.name));
       let brief = `LEAGUE: ${CUR.lg.name} | ${season} | through Week ${week}\n\nMANAGERS:\n${roastBrief(W, CUR, pname)}`;
       if (L.context) brief += `\n\nLEAGUE LORE (real context you may use):\n${L.context}`;
-      const roasts = parseRoasts(await callModel(`Write the verdict for every manager below. Exact names as JSON keys:\n${JSON.stringify(names)}\n\n${brief}`), names);
+      const ask = `Write the verdict for every manager below. Exact names as JSON keys:\n${JSON.stringify(names)}\n\n${brief}`;
+      let roasts = {};
+      for (let attempt = 1; attempt <= 2 && !Object.keys(roasts).length; attempt++) {
+        const reply = await callModel(attempt === 1 ? ask : ask + "\n\nReply with the JSON object only, nothing before or after it.");
+        try { roasts = parseRoasts(reply.text, names); }
+        catch (e) { console.warn(`${L.name}: attempt ${attempt} unusable (${e.message}, stop: ${reply.stop}). Reply began: ${reply.text.slice(0, 300).replace(/\s+/g, " ")}`); }
+      }
       if (!Object.keys(roasts).length) { console.log(`${L.name}: model returned no usable roasts, skipping.`); continue; }
       await mkdir(new URL(`../dispatches/${L.id}/`, import.meta.url), { recursive: true });
       await writeFile(outPath, JSON.stringify({ season, week, model: MODEL, generated: new Date().toISOString(), roasts }, null, 1) + "\n", "utf8");
