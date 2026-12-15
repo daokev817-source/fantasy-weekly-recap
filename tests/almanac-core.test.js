@@ -726,3 +726,79 @@ describe("bracket odds", () => {
     expect(o[1]).toBeUndefined();
   });
 });
+
+describe("the playoffs as played", () => {
+  // Every saved real season: with no house rules, settling Sleeper's brackets from the scores must reproduce
+  // exactly who Sleeper says played and advanced, in both brackets.
+  const seasons = ["aggtown/raw/sleeper_api/2023", "aggtown/raw/sleeper_api/2024", "aggtown/raw/sleeper_api/2025",
+    "sobergang/raw/sleeper_api/2024", "sobergang/raw/sleeper_api/2025"];
+  const rd = (dir, f) => JSON.parse(readFileSync(new URL(`../data/sleeper/${dir}/${f}`, import.meta.url), "utf8"));
+  for (const dir of seasons) it(`replays Sleeper's ${dir.split("/")[0]} ${dir.slice(-4)} brackets`, () => {
+    const lg = rd(dir, "league.json"), pwk = lg.settings.playoff_week_start, weeks = {};
+    for (let w = pwk; w <= 17; w++) weeks[w] = rd(dir, `matchups/week-${w}.json`);
+    const same = (B, R) => R.forEach(g => {
+      const s = B.find(x => x.m === g.m);
+      expect([g.t1, g.t2].map(String).sort()).toEqual([s.t1, s.t2].map(String).sort());
+      expect([g.w, g.l].map(String)).toEqual([s.w, s.l].map(String));
+      expect(g.done).toBe(true);
+    });
+    const wb = rd(dir, "winners_bracket.json"), lb = rd(dir, "losers_bracket.json");
+    const toilet = Core.advancesLoser(lb, weeks, lg, pwk);
+    expect(toilet).not.toBeNull();
+    const o = { weeks, lg, pwk, final: () => true };
+    same(wb, Core.resolveBracket(wb, { ...o, loser: false }));
+    same(lb, Core.resolveBracket(lb, { ...o, loser: true, toilet }));
+  });
+
+  // Six teams: seeds 1-4 in the winners bracket (1 v 4, 2 v 3, then a final and a 3rd-place game), 5 v 6 in a
+  // toilet bowl. Team 6 quit: he takes 4's slot as a walkover and 4 drops to the toilet bowl.
+  const users = [1, 2, 3, 4, 5, 6].map(i => ({ user_id: `u${i}`, display_name: i === 6 ? "kenzcole" : "T" + i }));
+  const rosters = [1, 2, 3, 4, 5, 6].map(r => ({ roster_id: r, owner_id: `u${r}`, settings: {} }));
+  const pts = (...p) => p.map((x, i) => ({ roster_id: i + 1, matchup_id: null, points: x }));
+  // regular season: records 1 best ... 6 worst
+  const reg = [pts(150, 140, 130, 120, 110, 100), pts(151, 141, 131, 121, 111, 101), pts(152, 142, 132, 122, 112, 102)]
+    .map(w => w.map((x, i) => ({ ...x, matchup_id: [1, 2, 3, 3, 2, 1][i] })));
+  const lg = { league_id: "9", season: "2026", settings: { playoff_week_start: 4 } };
+  const mk = (state, po) => {
+    const CUR = { lg, rName: Core.teamNames(users, rosters), rosters, ...Core.splitWeeks(lg, null, reg), pwk: 4, id: "9", state,
+      wb: [{ r: 1, m: 1, t1: 1, t2: 4 }, { r: 1, m: 2, t1: 2, t2: 3 },
+        { r: 2, m: 3, t1_from: { w: 1 }, t2_from: { w: 2 }, p: 1 }, { r: 2, m: 4, t1_from: { l: 1 }, t2_from: { l: 2 }, p: 3 }],
+      lb: [{ r: 1, m: 1, t1: 5, t2: 6, p: 1 }], poWeeks: po };
+    Object.assign(CUR, (({ T, games, completed }) => ({ _T: T, _games: games, _completed: completed }))(Core.compute(CUR)));
+    return CUR;
+  };
+  // week 4: 1 scores 90, 4 scores 120 (4 would have won, but 6 holds that slot); 2 beats 3; 4 beats 5 in the toilet bowl
+  const wk4 = pts(90, 130, 100, 120, 80, 0), wk5 = pts(110, 105, 140, 95, 70, 0);
+  it("puts the quitter in the lowest seed's slot and swaps that team into the toilet bowl", () => {
+    const CUR = mk(null, {}), sw = Core.playoffSwap(CUR, CUR.wb, "kenz");
+    expect(sw).toEqual({ ph: 6, out: 4 });
+  });
+  it("treats the quitter's game as a walkover, whatever the scores", () => {
+    const CUR = mk(null, { 4: wk4 }), final = w => w <= 4;
+    const P = Core.playoffPicture(CUR, { final, toilet: true, swap: Core.playoffSwap(CUR, CUR.wb, "kenz") });
+    const g1 = P.wb.find(g => g.m === 1);
+    expect([g1.t1, g1.t2]).toEqual([1, 6]);
+    expect(g1).toMatchObject({ wo: true, done: true, w: 1, l: 6 });
+    const t = P.lb.find(g => g.m === 1);
+    expect([t.t1, t.t2]).toEqual([5, 4]);
+    expect(t).toMatchObject({ done: true, win: 4, w: 5 });   // toilet bowl: 5 lost, so 5 advances to last place
+    expect(P.last).toBe(5);
+    expect(P.doneWeek).toBe(4);
+    expect(P.alive.sort()).toEqual(["1", "2"]);
+    expect(P.champ).toBeNull();
+    const f = P.wb.find(g => g.m === 3);
+    expect([f.t1, f.t2, f.done]).toEqual([1, 2, false]);
+  });
+  it("crowns the champion once the final week is in", () => {
+    const CUR = mk(null, { 4: wk4, 5: wk5 });
+    const P = Core.playoffPicture(CUR, { final: () => true, toilet: true, swap: Core.playoffSwap(CUR, CUR.wb, "kenz") });
+    expect(P).toMatchObject({ doneWeek: 5, champ: 1, runnerUp: 2, third: 3 });   // the quitter forfeits the 3rd-place game too
+    expect(P.alive).toEqual(["1"]);
+  });
+  it("waits for a week to be final before deciding its games", () => {
+    const CUR = mk(null, { 4: wk4 });
+    const P = Core.playoffPicture(CUR, { final: () => false, toilet: true, swap: null });
+    expect(P.doneWeek).toBeNull();
+    expect(P.wb.every(g => !g.done && g.w == null)).toBe(true);
+  });
+});

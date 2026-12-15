@@ -13,7 +13,7 @@
    ============================================================ */
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { Core, API, j, buildCUR, wrappedContext } from "./sleeper-league.mjs";
+import { Core, API, j, buildCUR, wrappedContext, playoffsNow } from "./sleeper-league.mjs";
 
 const KEY = process.env.ANTHROPIC_API_KEY;
 if (!KEY) { console.error("Missing ANTHROPIC_API_KEY"); process.exit(1); }
@@ -202,19 +202,175 @@ HARD RULES:
 
 Output the HTML fragment and nothing else.`;
 
+// ---- the playoffs: a recap of each finished playoff week, and a championship edition once the title is decided ----
+export function playoffBrief(CUR, L, PLAYERS, PO, week, lastColumn) {
+  const T = CUR._T, S = String, n = (x) => x == null ? "?" : n1(x);
+  const byRec = [...T].sort(Core.byRec), seed = {};
+  byRec.forEach((t, i) => seed[S(t.rid)] = i + 1);
+  const team = (rid) => T.find(t => S(t.rid) === S(rid));
+  const name = (rid) => (team(rid) || {}).name || CUR.rName[rid] || "?";
+  const tag = (rid) => `#${seed[S(rid)]} ${name(rid)}`;
+  const ph = PO.ph;   // the manager who quit and holds a slot, if any
+  const po = L.playoffs || {}, rate = Core.ratingsNow(CUR), R = PO.rounds, champMode = PO.champ != null && week === PO.doneWeek;
+  const ppos = (p) => Core.positionOf(PLAYERS, p), pname = (p) => Core.nameOf(PLAYERS, p);
+  // a team's lineup over a game's weeks: starters and bench by points, what it scored, and its best possible score
+  const lineup = (rid, wks) => {
+    const pts = {}, st = new Set();
+    let act = 0, opt = 0;
+    for (const w of wks) {
+      const x = (CUR.poWeeks[w] || []).find(y => S(y.roster_id) === S(rid)); if (!x) continue;
+      const pp = x.players_points || {};
+      (x.starters || []).forEach(p => { if (p && p !== "0") st.add(p); });
+      for (const p in pp) pts[p] = (pts[p] || 0) + (pp[p] || 0);
+      act += x.points || 0;
+      opt += Math.max(x.points || 0, PLAYERS && CUR.lg.roster_positions ? Core.bestLineup(CUR.lg.roster_positions, pp, ppos) : 0);
+    }
+    const rows = Object.keys(pts).map(p => ({ p, pts: pts[p], st: st.has(p) })).sort((a, b) => b.pts - a.pts);
+    return { act, opt, starters: rows.filter(r => r.st), bench: rows.filter(r => !r.st) };
+  };
+  const label = (g, losers) => {
+    if (!losers) {
+      if (g.p === 1) return "CHAMPIONSHIP";
+      if (g.p) return `${ord(g.p)}-PLACE GAME`;
+      return R - g.r === 1 ? "SEMIFINAL" : R - g.r === 2 ? "QUARTERFINAL" : `ROUND ${g.r}`;
+    }
+    if (!CUR.toilet) return g.p ? `consolation ${ord((CUR.lg.settings.playoff_teams || 6) + g.p)}-place game` : `consolation round ${g.r}`;
+    return g.p === 1 ? "TOILET BOWL FINAL (the team that loses it finishes dead last)" : g.p ? "toilet bowl placement game" : `toilet bowl round ${g.r}`;
+  };
+  const star = (u) => u.starters.slice(0, 2).map(r => `${pname(r.p)} ${n(r.pts)}`).join(", ");
+  const benchNote = (u) => { const b = u.bench.find(r => r.pts > 0); return b ? `best bench player ${pname(b.p)} ${n(b.pts)}; best possible lineup ${n(u.opt)}` : `best possible lineup ${n(u.opt)}`; };
+  const runOf = (rid) => PO.wb.filter(g => g.done && g.wk <= week && (S(g.t1) === S(rid) || S(g.t2) === S(rid)))
+    .map(g => g.wo ? `wk ${g.wk} walkover` : `wk ${g.wk} ${S(g.win) === S(rid) ? "W" : "L"} ${n(S(g.t1) === S(rid) ? g.s1 : g.s2)}-${n(S(g.t1) === S(rid) ? g.s2 : g.s1)} vs ${name(S(g.t1) === S(rid) ? g.t2 : g.t1)}`).join("; ");
+  const met = (a, b) => { const ta = team(a); return ta ? ta.log.filter(x => x.opp === name(b)).map(x => `wk ${x.wk}: ${name(a)} ${n(x.p)}-${n(x.op)} ${name(b)}`) : []; };
+  const gameLine = (g, losers) => {
+    const lab = label(g, losers);
+    if (g.wo) {
+      const real = ph != null && S(g.t1) === S(ph) ? g.t2 : g.t1, sc = S(g.t1) === S(real) ? g.s1 : g.s2;
+      return `- ${lab}: ${tag(real)} advanced on a walkover: ${name(ph)} quit and set no lineup, so this was no win over anybody.${sc != null ? ` (${name(real)} scored ${n(sc)} anyway.)` : ""}`;
+    }
+    const W = g.win, Lo = S(W) === S(g.t1) ? g.t2 : g.t1, ws = S(W) === S(g.t1) ? g.s1 : g.s2, ls = S(W) === S(g.t1) ? g.s2 : g.s1;
+    const uw = lineup(W, g.wks), ul = lineup(Lo, g.wks), pre = rate ? Core.CONF((rate[W] || 0) - (rate[Lo] || 0)) : null;
+    let t = `- ${lab}: ${tag(W)} ${n(ws)} beat ${tag(Lo)} ${n(ls)} (margin ${n(ws - ls)}).`;
+    if (pre != null) t += ` Pre-game model: ${name(W)} ${pc(pre)}${pre < 0.45 ? " (an UPSET)" : ""}.`;
+    t += ` ${name(W)} stars: ${star(uw)}. ${name(Lo)} stars: ${star(ul)}. ${name(Lo)}: ${benchNote(ul)}${ul.opt > ws ? " (that lineup would have WON)" : ""}.`;
+    if (losers && CUR.toilet && !g.p) t += ` ${name(g.w)} lost, so ${name(g.w)} moves on toward last place; ${name(g.l)} escapes.`;
+    const h = met(W, Lo); if (h.length) t += ` Regular season: ${h.join("; ")}.`;
+    return t;
+  };
+  const O = [];
+  const thisWb = PO.wb.filter(g => g.wk === week && g.done), thisLb = PO.lb.filter(g => g.wk === week && g.done);
+  const roundOf = Math.max(...thisWb.map(g => g.r));
+  O.push(champMode
+    ? `SPECIAL EDITION: THE CHAMPIONSHIP. Week ${week} was the last week of the playoffs. The season is over.`
+    : `PLAYOFF EDITION: Week ${week} was playoff round ${roundOf} of ${R}${R - roundOf === 1 ? " (the semifinals)" : R - roundOf === 2 ? " (the quarterfinals)" : ""}. ${PO.alive.length} teams can still win the title.`);
+  if (po.note) O.push(`FORMAT NOTE (follow exactly): ${po.note}`);
+  O.push(`\nSEEDS (regular-season finish, record, PF, all-play, luck): ${byRec.map((t, i) => `#${i + 1} ${t.name} ${Core.recstr(t)}, PF ${n1(t.pf)}, all-play ${t.aw}-${t.al}, luck ${n1(Core.luckWins(t))}`).join(" | ")}`);
+  O.push(`\nTHIS WEEK IN THE WINNERS BRACKET (Week ${week}):`);
+  [...thisWb].sort((a, b) => (PO.path.has(b.m) ? 1 : 0) - (PO.path.has(a.m) ? 1 : 0) || (a.p || 0) - (b.p || 0) || a.m - b.m).forEach(g => O.push(gameLine(g, false)));
+  const out = thisWb.filter(g => PO.path.has(g.m) && g.l != null && (ph == null || S(g.l) !== S(ph)));
+  if (out.length && !champMode) O.push(`KNOCKED OUT OF TITLE CONTENTION THIS WEEK: ${out.map(g => `${tag(g.l)} (playoff run: ${runOf(g.l)})`).join(" | ")}`);
+  const ran = [...PO.wb, ...PO.lb].filter(g => g.done && g.wk === week && !g.wo).flatMap(g => [{ rid: g.t1, p: g.s1 }, { rid: g.t2, p: g.s2 }]).filter(x => x.p != null);
+  if (ran.length) {
+    const hi = ran.reduce((a, b) => b.p > a.p ? b : a), lo = ran.reduce((a, b) => b.p < a.p ? b : a);
+    O.push(`WEEK ${week} HIGH among teams that played: ${name(hi.rid)} ${n(hi.p)}. LOW: ${name(lo.rid)} ${n(lo.p)}.`);
+  }
+  if (champMode) {
+    const fin = PO.wb.find(g => g.p === 1), u = lineup(PO.champ, fin.wks);
+    O.push(`\nCHAMPION: ${tag(PO.champ)} (${Core.recstr(team(PO.champ))} in the regular season, luck ${n1(Core.luckWins(team(PO.champ)))}). Playoff run: ${runOf(PO.champ)}. Title-game stars: ${star(u)}.`);
+    O.push(`RUNNER-UP: ${tag(PO.runnerUp)}. Playoff run: ${runOf(PO.runnerUp)}.`);
+    const place = {}; PO.wb.filter(g => g.p && g.done).forEach(g => { place[g.p] = g.w; place[g.p + 1] = g.l; });
+    const podium = Object.keys(place).map(Number).sort((a, b) => a - b).filter(k => ph == null || S(place[k]) !== S(ph));
+    if (podium.length) O.push(`FINAL PLACES (winners bracket): ${podium.map(k => `${ord(k)} ${name(place[k])}`).join(", ")}`);
+    const one = byRec[0];
+    O.push(`THE REGULAR-SEASON 1 SEED: ${one.name} (${Core.recstr(one)}) finished ${S(PO.champ) === S(one.rid) ? "as champion" : Object.keys(place).find(k => S(place[k]) === S(one.rid)) ? ord(+Object.keys(place).find(k => S(place[k]) === S(one.rid))) : "outside the top places"}.`);
+  } else {
+    const next = PO.wb.filter(g => !g.done && PO.path.has(g.m) && g.t1 != null && g.t2 != null);
+    if (next.length) {
+      const ch = {}; Core.bracketChances(CUR, PO.wb).forEach(g => ch[g.m] = g);
+      O.push(`\nNEXT UP IN THE TITLE HUNT (Week ${week + 1}):`);
+      next.forEach(g => {
+        if (g.wo) { const real = S(g.t1) === S(ph) ? g.t2 : g.t1; O.push(`- ${label(g)}: ${tag(real)} vs ${name(ph)}, who quit: a walkover.`); return; }
+        const c = ch[g.m], h = met(g.t1, g.t2);
+        O.push(`- ${label(g)}: ${tag(g.t1)} (playoff run: ${runOf(g.t1) || "bye"}) vs ${tag(g.t2)} (playoff run: ${runOf(g.t2) || "bye"}).${c ? ` Model: ${name(g.t1)} ${pc(c.p)} to win.` : ""}${h.length ? ` Regular season: ${h.join("; ")}.` : " Didn't meet in the regular season."}`);
+      });
+      const odds = Core.bracketOdds(CUR, PO.wb, { walkover: ph != null ? [ph] : [], seed: CUR.lg.season + CUR.id + week });
+      const ranked = Object.entries(odds).filter(([t, o]) => o.title > 0 && (ph == null || S(t) !== S(ph))).sort((a, b) => b[1].title - a[1].title);
+      if (ranked.length) O.push(`TITLE ODDS NOW (the rest of the bracket simulated 20,000 times with season ratings): ${ranked.map(([t, o]) => `${name(t)} ${pc(o.title)}`).join(", ")}`);
+    }
+    const place = PO.wb.filter(g => !g.done && g.p && g.p !== 1 && g.t1 != null && g.t2 != null);
+    if (place.length) O.push(`NEXT WEEK'S PLACEMENT GAMES: ${place.map(g => g.wo ? `${label(g)}: ${name(S(g.t1) === S(ph) ? g.t2 : g.t1)} wins by walkover over ${name(ph)}` : `${label(g)}: ${name(g.t1)} vs ${name(g.t2)}`).join(" | ")}`);
+  }
+  if (thisLb.length) {
+    O.push(`\n${CUR.toilet ? "TOILET BOWL" : "CONSOLATION BRACKET"} THIS WEEK:`);
+    thisLb.forEach(g => O.push(gameLine(g, true)));
+  }
+  if (PO.last != null) O.push(`LAST PLACE (lost the toilet bowl final): ${tag(PO.last)}.`);
+  else if (CUR.toilet) {
+    const nx = PO.lb.filter(g => !g.done && g.t1 != null && g.t2 != null);
+    if (nx.length) O.push(`NEXT IN THE TOILET BOWL: ${nx.map(g => `${label(g, true)}: ${name(g.t1)} vs ${name(g.t2)}`).join(" | ")}`);
+  }
+  if (lastColumn) O.push(`\nLAST WEEK'S COLUMN (you wrote it; its picks and predictions are on the record):\n${lastColumn}`);
+  return O.join("\n");
+}
+
+const PLAYOFF_RULES = `HARD RULES:
+- Return ONLY an HTML fragment: <h3> subheads and <p> paragraphs, <b> for emphasis. No <html>/<head>/<style>, no lists, no markdown, no code fences, no outer wrapper.
+- 9 to 14 paragraphs. Go in depth and ALWAYS finish cleanly; never stop mid-sentence.
+- Use ONLY the REAL names, numbers, matchups and odds in the data. Never invent players, scores, injuries, trades, history, prizes or punishments you weren't given. If a FORMAT NOTE explains a special playoff arrangement, follow it exactly.
+- A team that advanced on a walkover beat nobody: never credit it with a win over the manager who quit.
+- House rules in LEAGUE LORE (a punishment for the week's low score, say) describe the regular season. Joke about one if you like, but never say someone owes it for a playoff week unless the lore says the rule runs through the playoffs.
+- Trash talk: no holds barred on fantasy football. The ONE line you never cross: no slurs and no jokes built on someone's race, religion, sexuality, gender, or disability. Everything else is fair game.
+
+Output the HTML fragment and nothing else.`;
+const SYSTEM_PLAYOFF = `You write the PLAYOFF edition of "The League Almanac" front page, a fantasy football dispatch read by the managers of a private league who have known each other for years. A playoff round just finished. Stat tiles and the bracket sit beside your column. Write it like the morning after a playoff game: the winners get the parade, the knocked-out get the eulogy.
+
+${VOICE}
+
+STRUCTURE (<h3> subheads with funny titles, in this order):
+1. THE ROUND (one paragraph per winners-bracket game, title games first; placement games can share one paragraph): what happened and why, from the scores, the stars, the benches and the pre-game odds. Upsets and lineups that would have won get the loudest treatment. Give every team knocked out of title contention a send-off.
+2. THE RECEIPTS (1 paragraph): hold last week's column to its picks and predictions. Gloat where it was right and eat crow where it was wrong, naming the pick. Skip this section if no last week's column is given.
+3. WHAT'S NEXT (one paragraph per next-round title game): the edge, the odds, the head-to-head, a pick, a dare.
+4. THE TOILET BOWL (1 or 2 paragraphs): this week's results down there and who is closest to finishing last.
+5. Close with your updated title pick and one bold prediction for next week.
+
+${PLAYOFF_RULES}`;
+const SYSTEM_CHAMPION = `You write the CHAMPIONSHIP edition of "The League Almanac" front page, a fantasy football dispatch read by the managers of a private league who have known each other for years. The title game just finished and the season is over. Stat tiles and the bracket sit beside your column. This is the last word on the season.
+
+${VOICE}
+
+STRUCTURE (<h3> subheads with funny titles, in this order):
+1. THE CHAMPION (2 or 3 paragraphs): the title game, the run that got them here and the players who did it. Give them their flowers, then one parting shot.
+2. THE REST OF THE PODIUM (1 or 2 paragraphs): the runner-up's heartbreak and the other placement games.
+3. THE RECEIPTS (1 paragraph): last week's column's picks and predictions against what happened. Gloat or eat crow. Skip this section if no last week's column is given.
+4. DEAD LAST (1 or 2 paragraphs): the toilet bowl and whoever finished last. If no last place is given, roast the bottom of the seeds instead.
+5. THE EPITAPH (1 or 2 paragraphs): the whole season in a few lines, then send the league into the offseason with a dare for next year.
+
+${PLAYOFF_RULES}`;
+const EDITIONS = {
+  weekly: { system: SYSTEM, ask: "Write this week's dispatch story column from this data:", end: "a forward look at next week" },
+  finale: { system: SYSTEM_FINALE, ask: "Write the season finale edition from this data:", end: "your title pick and a bold prediction" },
+  playoff: { system: SYSTEM_PLAYOFF, ask: "Write this week's playoff edition from this data:", end: "your updated title pick and a bold prediction" },
+  champion: { system: SYSTEM_CHAMPION, ask: "Write the championship edition from this data:", end: "the season's epitaph" }
+};
+// last week's column as plain text, so this week's can hold it to its picks
+export function columnText(html) {
+  return String(html || "").replace(/<h3>/g, "\n").replace(/<\/h3>/g, ":").replace(/<\/p>/g, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n{2,}/g, "\n").trim();
+}
+
 async function callModel(messages, system = SYSTEM) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODEL, max_tokens: 4096, system, messages })
+    body: JSON.stringify({ model: MODEL, max_tokens: 8000, system, messages })
   });
   if (!res.ok) throw new Error("Anthropic API " + res.status + ": " + (await res.text()).slice(0, 300));
   const d = await res.json();
   return { text: (d.content || []).map(c => c.text || "").join(""), stop: d.stop_reason };
 }
-async function writeDispatch(dataBrief, finale) {
-  const system = finale ? SYSTEM_FINALE : SYSTEM;
-  const messages = [{ role: "user", content: (finale ? "Write the season finale edition from this data:\n\n" : "Write this week's dispatch story column from this data:\n\n") + dataBrief }];
+async function writeDispatch(dataBrief, edition) {
+  const E = EDITIONS[edition] || EDITIONS.weekly, system = E.system;
+  const messages = [{ role: "user", content: E.ask + "\n\n" + dataBrief }];
   let full = "";
   const stops = [];
   // keep going until the column ends on a finished paragraph: a reply can stop short for reasons other than length
@@ -224,7 +380,7 @@ async function writeDispatch(dataBrief, finale) {
     const finished = /<\/(p|h3)>\s*$/.test(full.replace(/```\s*$/, "").trim());
     if (finished && stop !== "max_tokens") break;
     messages.push({ role: "assistant", content: text });
-    messages.push({ role: "user", content: `Continue from exactly where you stopped. Do not repeat any text. Finish the piece cleanly with ${finale ? "your title pick and a bold prediction" : "a forward look at next week"}.` });
+    messages.push({ role: "user", content: `Continue from exactly where you stopped. Do not repeat any text. Finish the piece cleanly with ${E.end}.` });
   }
   console.log(`  model stop reasons: ${stops.join(", ")}`);
   const html = full.replace(/^```html\s*/i, "").replace(/```\s*$/, "").trim();
@@ -240,20 +396,29 @@ for (const L of LEAGUES) {
   try {
     const CUR = await buildCUR(L.id);
     if (!CUR._completed.length) { console.log(`${L.name}: no completed weeks yet, skipping.`); continue; }
-    const week = CUR._completed[CUR._completed.length - 1];
+    // the newest finished week: a playoff week once one is done, otherwise the last regular-season week
+    const PO = playoffsNow(CUR, L);
+    let week = CUR._completed[CUR._completed.length - 1], edition = week === CUR.pwk - 1 ? "finale" : "weekly";
+    if (PO.doneWeek != null) { week = PO.doneWeek; edition = PO.champ != null ? "champion" : "playoff"; }
     const outPath = new URL(`../dispatches/${L.id}/wk${week}.html`, import.meta.url);
     if (existsSync(outPath) && !process.env.FORCE) { console.log(`${L.name}: wk${week} already exists, skipping (FORCE=1 to overwrite).`); continue; }
-    const tops = Core.topPerformances(CUR.weeks).map(t => ({ pl: Core.nameOf(PLAYERS, t.p), tm: CUR.rName[t.rid], wk: t.wk, pts: t.pts }));
-    // the week that just finished closed the regular season: the column becomes the season review and playoff preview
-    const finale = week === CUR.pwk - 1;
-    let dataBrief = brief(CUR, tops);
-    if (finale) dataBrief += "\n\n" + await finaleBrief(CUR, L, PLAYERS);
+    let dataBrief;
+    if (edition === "playoff" || edition === "champion") {
+      const prev = new URL(`../dispatches/${L.id}/wk${week - 1}.html`, import.meta.url);
+      const last = existsSync(prev) ? columnText(await readFile(prev, "utf8")) : "";
+      dataBrief = playoffBrief(CUR, L, PLAYERS, PO, week, last);
+    } else {
+      const tops = Core.topPerformances(CUR.weeks).map(t => ({ pl: Core.nameOf(PLAYERS, t.p), tm: CUR.rName[t.rid], wk: t.wk, pts: t.pts }));
+      dataBrief = brief(CUR, tops);
+      // the week that just finished closed the regular season: the column becomes the season review and playoff preview
+      if (edition === "finale") dataBrief += "\n\n" + await finaleBrief(CUR, L, PLAYERS);
+    }
     if (L.context) dataBrief += `\n\nLEAGUE LORE (real context — weave it in and lean into it):\n${L.context}`;
-    const html = await writeDispatch(dataBrief, finale);
+    const html = await writeDispatch(dataBrief, edition);
     if (!html) { console.log(`${L.name}: model returned empty, skipping.`); continue; }
     await mkdir(new URL(`../dispatches/${L.id}/`, import.meta.url), { recursive: true });
     await writeFile(outPath, html + "\n", "utf8");
-    console.log(`${L.name}: wrote dispatches/${L.id}/wk${week}.html (${html.length} chars)${finale ? ", the season finale" : ""}`);
+    console.log(`${L.name}: wrote dispatches/${L.id}/wk${week}.html (${html.length} chars), ${edition} edition`);
     wrote++;
   } catch (e) {
     console.error(`${L.name}: FAILED — ${e.message}`);

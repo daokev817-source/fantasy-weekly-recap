@@ -512,8 +512,10 @@ const SHOTGUN_EXEMPT = {
 // spots: force the number of playoff teams (the 1st-seed bye is automatic — 7 spots → 1 bye).
 // eliminated: names (case-insensitive, substring) forced OUT of contention — they lose their remaining
 //   games and can never take a seed, so the rest race as a smaller league.
+// placeholder: a manager who quit but holds a bracket slot without a lineup (part of his name). His games are
+//   walkovers, and the lowest seed in Sleeper's winners bracket drops to the losers bracket in his place.
 const PLAYOFF_OVERRIDE = {
-  "1377490959020855296": { spots: 7, eliminated: ["kenz"] },  // Sea Squad — kenz quit: 13 teams for 7 spots, 1 bye
+  "1377490959020855296": { spots: 7, eliminated: ["kenz"], placeholder: "kenz" },  // Sea Squad — kenz quit: 13 teams for 7 spots, 1 bye
 };
 // Leagues that run the "lowest score pays for the league parlay" rule → get the Parlay tab.
 const PARLAY_LEAGUES = ["1389735540009500672"]; // Sober Gang
@@ -651,13 +653,13 @@ async function load(id){
     const [all,wb,lb,po]=await Promise.all([
       Promise.all(Array.from({length:pwk-1},(_,i)=>j(`${API}/league/${id}/matchups/${i+1}`).catch(()=>null))),
       j(`${API}/league/${id}/winners_bracket`).catch(()=>null),j(`${API}/league/${id}/losers_bracket`).catch(()=>null),
-      Promise.all([0,1,2].map(i=>j(`${API}/league/${id}/matchups/${pwk+i}`).catch(()=>null)))]);
+      Promise.all(Core.playoffWeekList(lg).map(w=>j(`${API}/league/${id}/matchups/${w}`).catch(()=>null)))]);
     if(token!==LOADING)return;
     const {weeks,sched,upcoming,upWeek}=Core.splitWeeks(lg,state,all);
-    const poWeeks={};po.forEach((m,i)=>{if(m&&m.length)poWeeks[pwk+i]=m;});
-    const toilet=await toiletBowl(lg,lb,poWeeks,pwk);
+    const poWeeks={},pws=Core.playoffWeekList(lg);po.forEach((m,i)=>{if(m&&m.length)poWeeks[pws[i]]=m;});
+    const toilet=await toiletBowl(lg,lb,poWeeks);
     if(token!==LOADING)return;
-    CUR={lg,rName,rosters,weeks,sched,upcoming,upWeek,pwk,id,wb,lb,poWeeks,toilet,live:!!(upcoming&&upcoming.some(x=>x.points>0))};
+    CUR={lg,rName,rosters,weeks,sched,upcoming,upWeek,pwk,id,state,wb,lb,poWeeks,toilet,live:!!(upcoming&&upcoming.some(x=>x.points>0))};
     CUR.mine=myTeam();
     fillMe();
     renderCore();
@@ -670,21 +672,23 @@ async function load(id){
       If this says "Failed to fetch", your browser may be blocking the request to Sleeper. Open this file in Chrome or Safari (a normal tab, not a preview), and make sure you're online. If it persists, Sleeper may be rate-limiting — wait a minute and hit Refresh.</div>`;
   }
 }
-// Sleeper's losers bracket records who advanced as "w". In a toilet bowl that's the team that lost the game.
-// Read it from this season's results, or last season's bracket before any playoff game is played.
-function advancesLoser(B,weeks,pwk){let lo=0,hi=0;
-  (B||[]).forEach(g=>{if(g.w==null)return;const m=weeks[pwk+g.r-1];if(!m)return;
-    const pw=(m.find(x=>x.roster_id===g.w)||{}).points,pl=(m.find(x=>x.roster_id===g.l)||{}).points;
-    if(pw==null||pl==null)return;if(pw<pl)lo++;else if(pw>pl)hi++;});
-  return lo||hi?lo>hi:null;}
-async function toiletBowl(lg,lb,poWeeks,pwk){
-  const now=advancesLoser(lb,poWeeks,pwk);if(now!==null)return now;
+// Does the losers bracket send its losers on (a toilet bowl)? This season's results tell; before any are in,
+// last season's bracket does; with neither, assume it does. scripts/sleeper-league.mjs uses the same rule.
+async function toiletBowl(lg,lb,poWeeks){
+  const now=Core.advancesLoser(lb,poWeeks,lg,lg.settings.playoff_week_start||15);if(now!==null)return now;
   const prev=lg.previous_league_id;if(!prev||prev==="0")return true;
   try{const [plg,plb]=await Promise.all([j(`${API}/league/${prev}`),j(`${API}/league/${prev}/losers_bracket`)]);
-    const ppw=plg.settings.playoff_week_start||15,wk={};
-    (await Promise.all([0,1,2].map(i=>j(`${API}/league/${prev}/matchups/${ppw+i}`).catch(()=>null)))).forEach((m,i)=>{if(m)wk[ppw+i]=m;});
-    const v=advancesLoser(plb,wk,ppw);return v===null?true:v;
+    const ws=Core.playoffWeekList(plg),wk={};
+    (await Promise.all(ws.map(w=>j(`${API}/league/${prev}/matchups/${w}`).catch(()=>null)))).forEach((m,i)=>{if(m)wk[ws[i]]=m;});
+    const v=Core.advancesLoser(plb,wk,plg,plg.settings.playoff_week_start||15);return v===null?true:v;
   }catch(e){return true;}
+}
+// The playoffs as played: both brackets settled from the real scores, with this league's house format
+// (PLAYOFF_OVERRIDE's placeholder) carried through every round.
+function playoffs(){
+  if(!CUR||!CUR._T)return null;if(CUR._po)return CUR._po;
+  const o=PLAYOFF_OVERRIDE[CUR.id]||{};
+  return CUR._po=Core.playoffPicture(CUR,{final:w=>Core.isFinal(CUR.lg,CUR.state,w),toilet:CUR.toilet,swap:Core.playoffSwap(CUR,CUR.wb,o.placeholder)});
 }
 // The newest PDF dispatch for this league's season, listed in almanac/issues.json by the dispatch skill.
 let ISSUES=null;
@@ -710,7 +714,7 @@ function renderCore(){
   $("#title").textContent=lg.name;
   const {T,games,completed}=compute();
   $("#meta").textContent=`${lg.season} · ${lg.total_rosters} teams · through Week ${completed[completed.length-1]||0}${CUR.live?` (Week ${CUR.upWeek} in progress)`:""} · ${lg.scoring_settings.rec||0} PPR`;
-  CUR._T=T; CUR._games=games; CUR._completed=completed;
+  CUR._T=T; CUR._games=games; CUR._completed=completed; CUR._po=null;
   const power=[...T].sort(Core.byPower);
   CUR._power=power;
   CUR._move=Core.powerMoves(CUR,power,completed);
@@ -993,12 +997,13 @@ function renderCanary(){
 
   h+=`<h2 style="margin-top:22px">Playoff odds</h2><div id="cmp-odds"><p class="sub"><span class="spin"></span>Running 4,000 simulated seasons with each model…</p></div>`;
   // bracket games still to play with both teams set: each model's chance, as the bracket on the Playoff Odds tab shows it
-  const games=[[CUR.wb,"Playoff bracket"],[CUR.lb,"Toilet bowl bracket"]].flatMap(([B,k])=>{const c=Can.bracketChances(CUR,B);
+  const PB=playoffs()||{wb:CUR.wb,lb:CUR.lb};
+  const games=[[PB.wb,"Playoff bracket"],[PB.lb,"Toilet bowl bracket"]].flatMap(([B,k])=>{const c=Can.bracketChances(CUR,B);
     return Live.bracketChances(CUR,B).map((g,i)=>({...g,k,c:c[i].p}));});
   if(games.length){
     h+=`<h2 style="margin-top:22px">Bracket win chances</h2><p class="sub">The chance that the first team named wins.</p>${games.every(g=>p100(g.p)===p100(g.c))?same:key}
     <table class="cmp stack" style="--cols:1"><thead><tr><th>Game</th><th class="n">Win chance</th></tr></thead><tbody>`;
-    games.forEach(g=>{h+=`<tr><td>${tl(CUR.rName[g.t1])} vs ${tl(CUR.rName[g.t2])} <span class="sub">${g.k}, week ${CUR.pwk+g.r-1}</span></td><td class="n" data-label="Win chance">${pairP(g.p,g.c)}</td></tr>`;});
+    games.forEach(g=>{h+=`<tr><td>${tl(CUR.rName[g.t1])} vs ${tl(CUR.rName[g.t2])} <span class="sub">${g.k}, week ${((B=>(B.find(x=>x.m===g.m)||{}).wk)(g.k==="Playoff bracket"?PB.wb:PB.lb))||CUR.pwk+g.r-1}</span></td><td class="n" data-label="Win chance">${pairP(g.p,g.c)}</td></tr>`;});
     h+=`</tbody></table>`;
   }
   h+=`<p class="sub" style="margin-top:18px">How the canary was tested: <a href="https://github.com/daokev817-source/fantasy-weekly-recap/blob/main/docs/almanac-audit.md">the audit</a> replays every game since 2015 with each model.</p>`;
@@ -1041,6 +1046,9 @@ function renderDispatch(){
     : "";
   const T=CUR._T,P=CUR._power,comp=CUR._completed,wk=comp[comp.length-1];
   if(!T||!T.length||!wk){sec.innerHTML=noteHTML+`<h2>The Dispatch</h2><p class="sub">No completed games yet. The first edition prints after Week 1.</p>`;return;}
+  // once a playoff week is final, the front page covers the bracket instead of the regular season
+  const PO=playoffs();
+  if(PO&&PO.doneWeek!=null)return renderPlayoffDispatch(sec,noteHTML,PO);
   const B=nm=>`<b>${tl(nm)}</b>`;
   const byRec=[...T].sort(Core.byRec);
   const byPF=[...T].sort((a,b)=>b.pf-a.pf);
@@ -1109,6 +1117,82 @@ function renderDispatch(){
     <div class="dp-cols"><article class="dispatch">${L.join("")}</article><aside class="dp-side">${digest}${deck}${power}${board}</aside></div>`;
   // If a written edition for this week has been committed, swap it into the story column (tiles & sidebar stay live).
   tryRemoteDispatch(CUR.id, wk);
+}
+// The playoff edition of the front page: the round's results as headline, lede and tiles, the bracket's state in the
+// sidebar, and the written column for that week swapped in when the weekly job has published it. Back issues
+// (the regular-season finale and earlier playoff weeks) load into the same column.
+function renderPlayoffDispatch(sec,noteHTML,P){
+  const wk=P.doneWeek,S=String,nm=rid=>CUR.rName[rid]||"?",B=rid=>`<b>${tl(nm(rid))}</b>`;
+  const byRec=[...CUR._T].sort(Core.byRec),seed={},team={};byRec.forEach((t,i)=>{seed[S(t.rid)]=i+1;team[S(t.rid)]=t;});
+  const list=a=>a.length<2?a.join(""):`${a.slice(0,-1).join(", ")} and ${a[a.length-1]}`;
+  const rate=Core.ratingsNow(CUR),ph=P.ph;
+  const other=g=>S(g.win)===S(g.t1)?g.t2:g.t1,ws=g=>S(g.win)===S(g.t1)?g.s1:g.s2,ls=g=>S(g.win)===S(g.t1)?g.s2:g.s1;
+  const pre=g=>rate&&!g.wo?Core.CONF((rate[g.win]||0)-(rate[other(g)]||0)):null;
+  const score=g=>`<span class="nw">${n1(ws(g))}–${n1(ls(g))}</span>`;
+  const wg=P.wb.filter(g=>g.done&&g.wk===wk),lb=P.lb.filter(g=>g.done&&g.wk===wk),real=[...wg,...lb].filter(g=>!g.wo);
+  const title=wg.filter(g=>P.path.has(g.m)),fin=P.wb.find(g=>g.p===1),champ=P.champ!=null&&fin&&fin.wk===wk;
+  const r=Math.max(...wg.map(g=>g.r)),R=P.rounds;
+  const round=champ?"Championship":R-r===1?"Semifinals":R-r===2?"Quarterfinals":`Playoff round ${r}`;
+  const res=g=>g.wo?`${B(g.win)} advanced on a walkover (${esc(nm(other(g)))} quit)`:`${B(g.win)} beat ${B(other(g))} ${score(g)}`;
+  const ups=title.map(g=>({g,c:pre(g)})).filter(x=>x.c!=null&&x.c<.45).sort((a,b)=>a.c-b.c)[0];
+  const head=champ?`${tl(nm(P.champ))} wins it all`
+    :ups?`${tl(nm(ups.g.win))} knocks out ${tl(nm(other(ups.g)))}`
+    :`${list(title.map(g=>tl(nm(g.win))))} move${title.length===1?"s":""} on`;
+  let lede=champ?`${res(fin)} in the final. `:title.map(res).join(". ")+". ";
+  if(champ)lede+=P.last!=null?`At the other end, ${B(P.last)} finishes dead last.`:"";
+  else lede+=P.alive.length===2?`The title comes down to ${list(P.alive.map(B))}.`:`${P.alive.length} teams left: ${list(P.alive.map(B))}.`;
+  const tile=(k,v,d)=>`<div class="dp-tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  const sides=real.flatMap(g=>[{rid:g.t1,p:g.s1,o:g.t2},{rid:g.t2,p:g.s2,o:g.t1}]);
+  const top=sides.sort((a,b)=>b.p-a.p)[0],margin=g=>Math.abs(g.s1-g.s2);
+  const close=[...real].sort((a,b)=>margin(a)-margin(b))[0],blow=[...real].sort((a,b)=>margin(b)-margin(a))[0];
+  let fourth="";
+  if(champ)fourth=P.last!=null?tile("Dead last",`<span style="font-size:22px">${tl(nm(P.last))}</span>`,"Lost the toilet bowl final, so finishes last."):tile("Runner-up",`<span style="font-size:22px">${tl(nm(P.runnerUp))}</span>`,"One win from the title.");
+  else{const odds=Core.bracketOdds(CUR,P.wb,{walkover:ph!=null?[ph]:[],seed:CUR.lg.season+CUR.id+wk});
+    const fav=Object.entries(odds).filter(([t])=>ph==null||S(t)!==S(ph)).sort((a,b)=>b[1].title-a[1].title)[0];
+    if(fav)fourth=tile("Title favorite",`${pct(fav[1].title)}%`,`${tl(nm(fav[0]))}'s chance to win it all, the rest of the bracket simulated.`);}
+  const tiles=[
+    top&&tile("Top score",n1(top.p),`${tl(nm(top.rid))} against ${tl(nm(top.o))}.`),
+    close&&tile("Closest",n1(margin(close)),`${tl(nm(close.win))} edged ${tl(nm(other(close)))} ${score(close)}.`),
+    ups?tile("Upset",`${pct(ups.c)}%`,`${tl(nm(ups.g.win))}'s chance before kickoff. Beat ${tl(nm(other(ups.g)))} ${score(ups.g)}.`)
+      :blow&&blow!==close&&tile("Blowout",`+${n1(margin(blow))}`,`${tl(nm(blow.win))} over ${tl(nm(other(blow)))} ${score(blow)}.`),
+    fourth].filter(Boolean).join("");
+  // the column written live from the box scores, until the week's written edition loads over it
+  const L=[`<h3>${champ?"The final":"The round"}</h3>`];
+  [...wg].sort((a,b)=>(P.path.has(b.m)?1:0)-(P.path.has(a.m)?1:0)||(a.p||0)-(b.p||0)).forEach(g=>{const c=pre(g);
+    L.push(`<p>${g.p===1?"Championship: ":g.p?`${ordinal(g.p)}-place game: `:""}${res(g)}${c!=null?`, with a ${pct(c)}% chance before kickoff`:""}.</p>`);});
+  if(lb.length){L.push(`<h3>${CUR.toilet?"The toilet bowl":"The consolation bracket"}</h3>`);
+    lb.forEach(g=>L.push(`<p>${res(g)}.${CUR.toilet&&!g.wo?(g.p===1?` ${B(g.w)} lost the final and finishes last.`:g.p?"":` ${B(g.w)} lost, so moves a step closer to last place.`):""}</p>`));}
+  L.push(`<p class="sub">Written live from the box scores. The full write-up appears here once this week's edition is published.</p>`);
+  // sidebar: the week's scoreboard, who's left (or the final places), and what's next
+  const row=(a,b,r)=>`<div class="dp-row"><span>${a}${b?` <span class="lose">${b}</span>`:""}</span><span class="r">${r}</span></div>`;
+  const board=`<div class="dp-box"><h4>Week ${wk} results</h4>${[...wg,...lb].map(g=>g.wo?row(tl(nm(g.win)),"walkover",""):row(tl(nm(g.win)),`over ${tl(nm(other(g)))}`,score(g))).join("")}</div>`;
+  let state="";
+  if(champ){const place={};P.wb.filter(g=>g.p&&g.done).forEach(g=>{place[g.p]=g.w;place[g.p+1]=g.l;});
+    const ks=Object.keys(place).map(Number).sort((a,b)=>a-b).filter(k=>ph==null||S(place[k])!==S(ph));
+    state=`<div class="dp-box"><h4>Final places</h4>${ks.map(k=>row(`${ordinal(k)} ${tl(nm(place[k]))}`,"","")).join("")}${P.last!=null?row(`Last ${tl(nm(P.last))}`,"",""):""}</div>`;}
+  else{const ch={};Core.bracketChances(CUR,P.wb).forEach(g=>ch[g.m]=g.p);
+    const next=P.wb.filter(g=>!g.done&&P.path.has(g.m)&&g.t1!=null&&g.t2!=null);
+    state=`<div class="dp-box"><h4>Still alive</h4>${P.alive.map(x=>row(`<span class="nw">#${seed[x]}</span> ${tl(nm(x))}`,"",team[x]?recstr(team[x]):"")).join("")}</div>`+
+      (next.length?`<div class="dp-box"><h4>Next up · week ${next[0].wk}</h4>${next.map(g=>g.wo?row(tl(nm(S(g.t1)===S(ph)?g.t2:g.t1)),"walkover",""):row(`${tl(nm(g.t1))} vs ${tl(nm(g.t2))}`,"",ch[g.m]!=null?`${pct(ch[g.m])}%`:"")).join("")}<div class="sub" style="margin-top:6px">The chance the first team named wins.</div></div>`:"");}
+  const back=[CUR.pwk-1,...Array.from({length:wk-CUR.pwk},(_,i)=>CUR.pwk+i)].filter(w=>w>0&&w<wk);
+  const issues=back.length?`<div class="dp-box"><h4>Back issues</h4>${back.reverse().map(w=>`<div class="dp-row"><span><button type="button" class="tl" data-edition="${w}">Week ${w} edition${w===CUR.pwk-1?" · season finale":""}</button></span></div>`).join("")}</div>`:"";
+  const date=`<div class="dp-date"><span class="dp-ed">Week ${wk} edition · ${round} · ${CUR.lg.season}</span><span>${CUR.lg.name}</span></div>`;
+  sec.innerHTML=noteHTML+date+`<h2 class="dp-head">${head}</h2><p class="dp-dek">${lede}</p>
+    <div class="dp-tiles">${tiles}</div>
+    <div class="dp-cols"><article class="dispatch">${L.join("")}</article><aside class="dp-side">${board}${state}${issues}</aside></div>`;
+  sec.querySelectorAll("[data-edition]").forEach(b=>b.addEventListener("click",()=>backIssue(+b.dataset.edition,wk,round)));
+  tryRemoteDispatch(CUR.id, wk);
+}
+// Loads an earlier written edition into the story column, with a way back to this week's.
+async function backIssue(w,now,round){
+  const art=document.querySelector("#sec-dispatch .dispatch"),ed=document.querySelector("#sec-dispatch .dp-ed");if(!art)return;
+  let html="";
+  try{const r=await fetch(`dispatches/${CUR.id}/wk${w}.html`,{cache:"no-store"});if(r.ok)html=(await r.text()).trim();}catch(e){}
+  art.innerHTML=`<p><button type="button" class="tl" id="ed-now">← Back to the Week ${now} edition</button></p>`+(html||`<p class="sub">No written edition was published for Week ${w}.</p>`);
+  art.classList.toggle("written",!!html);
+  if(ed)ed.textContent=`Reading the Week ${w} edition · ${CUR.lg.season}`;
+  art.scrollIntoView({block:"start",behavior:"smooth"});
+  document.getElementById("ed-now").addEventListener("click",()=>renderDispatch());
 }
 // Loads dispatches/<leagueId>/wk<week>.html if the weekly job (or you) committed one, and drops it into the
 // main story column. Same origin, no CORS. If there's no file yet, the auto-written column already shown stays.
@@ -1327,7 +1411,8 @@ function bracketHTML(title,sub,B,winners,toilet){
   const lbl=rid=>winners?`#${place[rid]}`:ordinal(place[rid]);
   const R=Math.max(...B.map(g=>g.r));
   const rate=Core.ratingsNow(CUR);
-  const score=(g,rid)=>{const m=CUR.poWeeks[CUR.pwk+g.r-1];const x=m&&m.find(y=>String(y.roster_id)===String(rid));return x&&x.points>0?x.points:null;};
+  const score=(g,rid)=>{const v=String(rid)===String(g.t1)?g.s1:String(rid)===String(g.t2)?g.s2:null;return v!=null&&v>0?v:null;};
+  const ph=(playoffs()||{}).ph,isPh=rid=>ph!=null&&String(rid)===String(ph);
   // every team that can still come out of a game, for "Winner of #4 / #5" placeholders
   const pool=m=>{const g=byM[m];if(!g)return [];const out=[];[["t1","t1_from"],["t2","t2_from"]].forEach(([t,f])=>{if(g[t]!=null)out.push(g[t]);else if(g[f])out.push(...pool(g[f].w||g[f].l));});return out;};
   const placeName=g=>{if(!g.p)return "";
@@ -1337,14 +1422,16 @@ function bracketHTML(title,sub,B,winners,toilet){
   const adv=from=>from.w?(toilet?"Loser":"Winner"):(toilet?"Winner":"Loser");
   const slot=(g,side)=>{const rid=g[side],from=g[side+"_from"];
     if(rid==null){if(!from)return `<div class="sl"><span class="tbd">TBD</span></div>`;
-      const src=pool(from.w||from.l).map(lbl).join(" / ");
+      const src=pool(from.w||from.l).filter(x=>!(from.w&&winners&&isPh(x))).map(lbl).join(" / ");
       return `<div class="sl"><span class="tbd">${adv(from)} of ${src||"game "+(from.w||from.l)}</span></div>`;}
     const t=team(rid);if(!t)return `<div class="sl"><span class="tbd">Team ${rid}</span></div>`;
     const other=g[side==="t1"?"t2":"t1"],sc=score(g,rid);
     let tail;
     // ✓ always marks the team that won the game; in a toilet bowl that's the team that gets out
     const won=g.w!=null&&(toilet&&!winners?String(g.l)===String(rid):String(g.w)===String(rid));
-    if(g.w!=null)tail=`${sc!=null?n1(sc):""} ${won?"✓":""}`;
+    if(isPh(rid))tail="quit · walkover";
+    else if(g.wo)tail=g.w!=null?`walkover ${won?"✓":""}`:"walkover";
+    else if(g.w!=null)tail=`${sc!=null?n1(sc):""} ${won?"✓":""}`;
     else if(other!=null&&rate){const p=CONF(rate[rid]-rate[other]);tail=`${recstr(t)} · ${pct(p)}%`;}
     else tail=recstr(t);
     const lost=g.w!=null&&!won;
@@ -1355,18 +1442,19 @@ function bracketHTML(title,sub,B,winners,toilet){
   const r1=new Set(B.filter(g=>g.r===1).flatMap(g=>[g.t1,g.t2]).map(String));
   const byes=B.filter(g=>g.r===2).flatMap(g=>[g.t1,g.t2]).filter(x=>x!=null&&!r1.has(String(x)));
   const cols=Array.from({length:R},(_,i)=>{const r=i+1,gs=B.filter(g=>g.r===r).sort((a,b)=>(a.p?1:0)-(b.p?1:0)||a.m-b.m);
-    return `<div class="rd"><h5>Week ${CUR.pwk+i} · ${r===R?(winners?"Finals":toilet?"Toilet bowl final":"Final round"):R-r===1?"Semifinals":"Round "+r}</h5>
+    return `<div class="rd"><h5>Week ${(gs[0]&&gs[0].wk)||CUR.pwk+i} · ${r===R?(winners?"Finals":toilet?"Toilet bowl final":"Final round"):R-r===1?"Semifinals":"Round "+r}</h5>
       <div class="ms">${gs.map(box).join("")}</div>${r===1&&byes.length?`<div class="byes">Byes: ${byes.map(x=>`${lbl(x)} ${team(x)?team(x).name:x}`).join(", ")}</div>`:""}</div>`;}).join("");
   return `<h2>${title}</h2><p class="sub">${sub}</p><div class="bk" style="grid-template-columns:repeat(${R},minmax(200px,1fr))">${cols}</div>`;
 }
 function renderBrackets(){
-  const started=Object.keys(CUR.poWeeks).some(w=>CUR.poWeeks[w].some(x=>x.points>0))||(CUR.wb||[]).some(g=>g.w!=null);
+  const P=playoffs()||{wb:CUR.wb,lb:CUR.lb};
+  const started=Object.keys(CUR.poWeeks).some(w=>CUR.poWeeks[w].some(x=>x.points>0))||(P.wb||[]).some(g=>g.w!=null);
   const note=started?"Results as they happen; ✓ marks the winner.":
     "Sleeper's bracket as it stands today, seeded from the current standings (Sleeper's tiebreaks can differ slightly from the Standings tab). It shifts every week until the regular season ends. Percentages are the model's chance to win that game today.";
-  return bracketHTML(started?"Playoff bracket":"Playoff bracket: where it stands",note,CUR.wb,true)+
+  return bracketHTML(started?"Playoff bracket":"Playoff bracket: where it stands",note,P.wb,true)+
     bracketHTML(started?"Toilet bowl bracket":"Toilet bowl bracket: where it stands",
       CUR.toilet?"The teams that miss. Lose and you move on: the last team standing in the final finishes dead last. The worst records get the byes, so they start closest to the final. ✓ marks who won each game and got out."
-        :"The teams that miss. Winners keep climbing toward the best spot outside the playoffs.",CUR.lb,false,CUR.toilet);
+        :"The teams that miss. Winners keep climbing toward the best spot outside the playoffs.",P.lb,false,CUR.toilet);
 }
 
 // Resolves PLAYOFF_OVERRIDE for the current league into {spots, elim, note}, or null if none applies.
@@ -1415,7 +1503,7 @@ function renderOdds(){
     // With an override active, Sleeper's own projected bracket (from its raw settings) would contradict the
     // odds above — so hide it until the real playoffs start, when the bracket shows actual results.
     const poStarted=Object.keys(CUR.poWeeks).some(w=>CUR.poWeeks[w].some(x=>x.points>0))||(CUR.wb||[]).some(g=>g.w!=null);
-    const bracketOut=(opts&&!poStarted)
+    const bracketOut=(opts&&!poStarted&&!(PLAYOFF_OVERRIDE[CUR.id]||{}).placeholder)
       ? `<p class="sub" style="margin-top:14px">The projected bracket is hidden here: Sleeper still seeds it from its original settings, which don't match this league's real format above. The live bracket returns once the playoffs begin.</p>`
       : renderBrackets();
     $("#sec-odds").innerHTML=h+bracketOut;
