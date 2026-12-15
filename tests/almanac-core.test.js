@@ -640,3 +640,41 @@ describe("season wrapped", () => {
     expect(wrapped().byRid["1"].prev).toBeUndefined();
   });
 });
+
+describe("season wrapped: FAAB bonfire", () => {
+  // Same league as above with one more claim each time: A pays $30 for zz in week 2.
+  const base = () => JSON.parse(JSON.stringify(freshTxs()));
+  function freshTxs() {
+    return [[],
+      [{ status: "complete", type: "waiver", created: 1, settings: { waiver_bid: 7 }, roster_ids: [1], adds: { wx: 1 }, drops: { dz: 1 } }],
+      [{ status: "complete", type: "waiver", created: 2, settings: { waiver_bid: 0 }, roster_ids: [2], adds: { dz: 2 }, drops: { xb: 2 } },
+       { status: "complete", type: "trade", created: 3, roster_ids: [1, 4], adds: { ra: 4, rd: 1 }, drops: { ra: 1, rd: 4 } }]];
+  }
+  const users = ["A", "B", "C", "D"].map((n, i) => ({ user_id: `u${i + 1}`, display_name: n }));
+  const rosters = [1, 2, 3, 4].map(r => ({ roster_id: r, owner_id: `u${r}`, settings: {} }));
+  const m = (roster_id, matchup_id, points) => ({ roster_id, matchup_id, points, starters: [], starters_points: [], players: [], players_points: {} });
+  const WK = [[m(1, 1, 50), m(2, 1, 40), m(3, 2, 70), m(4, 2, 35)], [m(1, 1, 45), m(3, 1, 60), m(4, 2, 50), m(2, 2, 40)],
+    [m(1, 1, 69), m(4, 1, 39), m(2, 2, 65), m(3, 2, 40)]];
+  function bonfire(txs) {
+    const lg = { league_id: "9", season: "2026", settings: { playoff_week_start: 4, waiver_budget: 100 }, roster_positions: ["QB", "BN"] };
+    const CUR = { lg, rName: Core.teamNames(users, rosters), rosters, ...Core.splitWeeks(lg, null, WK), pwk: 4, id: "9" };
+    Object.assign(CUR, (({ T, games, completed }) => ({ _T: T, _games: games, _completed: completed }))(Core.compute(CUR)));
+    return Core.seasonWrapped(CUR, { txs, picks: [], ppos: () => "WR" }).byRid["1"].bonfire;
+  }
+  const claim = (w, p, bid) => ({ status: "complete", type: "waiver", created: 10 + w, settings: { waiver_bid: bid }, roster_ids: [1], adds: { [p]: 1 } });
+  const cut = (w, p) => ({ status: "complete", type: "free_agent", created: 20 + w, roster_ids: [1], drops: { [p]: 1 } });
+
+  it("burns a big claim that was cut without a start, and tells the story", () => {
+    const t = base(); t[1].push(claim(2, "zz", 30)); t[2].push(cut(3, "zz"));
+    expect(bonfire(t)).toMatchObject({ p: "zz", bid: 30, pts: 0, starts: 0, cut: 3, judged: true });
+  });
+  it("waits on a claim that hasn't had two weeks yet", () => {
+    const t = base(); t[2].push(claim(3, "zy", 40));
+    expect(bonfire(t)).toBeNull();
+  });
+  it("skips a big claim that paid off", () => {
+    const t = base(); t[0] = [claim(1, "zq", 12)];
+    WK.forEach(wk => { const a = wk.find(x => x.roster_id === 1); a.players = ["zq"]; a.starters = ["zq"]; a.starters_points = [35]; a.players_points = { zq: 35 }; });
+    expect(bonfire(t)).toBeNull();
+  });
+});
