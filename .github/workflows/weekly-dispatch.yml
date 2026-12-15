@@ -15,7 +15,11 @@ on:
         required: false
         default: ""
       force:
-        description: "Overwrite an existing week's file? (true/false)"
+        description: "Overwrite an existing week's dispatch? (true/false)"
+        required: false
+        default: "false"
+      force_roasts:
+        description: "Overwrite an existing week's Season Wrapped roasts? (true/false)"
         required: false
         default: "false"
 
@@ -49,7 +53,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ONLY_LEAGUE: ${{ github.event.inputs.only_league }}
-          FORCE: ${{ github.event.inputs.force == 'true' && '1' || '' }}
+          FORCE: ${{ github.event.inputs.force_roasts == 'true' && '1' || '' }}
         run: node generate-roasts.mjs
 
       # Publishes to the branch the run started from: main on the schedule, or a branch picked in "Run workflow".
