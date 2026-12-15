@@ -992,7 +992,7 @@ function renderCanary(){
     games.forEach(g=>{h+=`<tr><td>${tl(CUR.rName[g.t1])} vs ${tl(CUR.rName[g.t2])} <span class="sub">${g.k}, week ${CUR.pwk+g.r-1}</span></td><td class="n" data-label="Win chance">${pairP(g.p,g.c)}</td></tr>`;});
     h+=`</tbody></table>`;
   }
-  h+=`<p class="sub" style="margin-top:18px">How the canary was tested: <a href="https://github.com/kdao41/Fantasy-Weekly-Recap/blob/main/docs/almanac-audit.md">the audit</a> replays every game since 2015 with each model.</p>`;
+  h+=`<p class="sub" style="margin-top:18px">How the canary was tested: <a href="https://github.com/daokev817-source/fantasy-weekly-recap/blob/main/docs/almanac-audit.md">the audit</a> replays every game since 2015 with each model.</p>`;
   sec.innerHTML=h;
   setTimeout(()=>{
     if(cur!==CUR||!$("#cmp-odds"))return;
